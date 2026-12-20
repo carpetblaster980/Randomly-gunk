@@ -533,7 +533,7 @@ const Game = (() => {
     bindClick('btn-reroll', makePreview);
     bindClick('btn-restart', () => { makePreview(); toMenu(); });
     bindClick('btn-restart-p', () => { makePreview(); startRun(); });
-    bindClick('btn-menu-p', toMenu);
+    bindClick('btn-menu-p', () => { makePreview(); toMenu(); });
     bindClick('btn-resume', () => Engine.togglePause());
     bindClick('btn-pause', () => Engine.togglePause());
     bindClick('btn-mute', () => {

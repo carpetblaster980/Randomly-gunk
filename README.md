@@ -2,8 +2,8 @@
 
 A completely random top-down arena shooter, in one page of vanilla HTML, CSS
 and JavaScript. Every run rolls a new **character**, **gun**, **ability** and
-**map** from a shareable seed — then waves of random gunk creatures come to
-splatter you.
+**map** from a seeded random generator — then waves of random gunk creatures
+come to splatter you.
 
 > Design (from `Design.md`): *a shooting game where the weapons and the maps
 > are completely random, with random characters, random guns including random
