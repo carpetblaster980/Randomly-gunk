@@ -1,0 +1,20 @@
+# OS junk
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# editors
+*.swp
+.vscode/
+.idea/
+
+# secrets / env — NEVER commit tokens or credentials
+.env
+.env.*
+*.token
+*.key
+.secrets/
+
+# logs & temp
+*.log
+tmp/
