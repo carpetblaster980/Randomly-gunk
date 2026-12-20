@@ -1,0 +1,422 @@
+/**
+ * Randomly Gunk — gameplay entities: the player, gunk enemies and bullets,
+ * plus axis-separated circle movement that slides on obstacle rects.
+ * Copyright (C) 2026 carpetblaster980
+ * This program is free software: you can redistribute it and/or modify it under
+ * the terms of the GNU General Public License as published by the Free Software
+ * Foundation, either version 3 of the License, or (at your option) any later
+ * version. See the LICENSE file for details.
+ */
+'use strict';
+
+const Entities = (() => {
+  /* ---- Tuning constants (SPEC §8) ---- */
+  const TAU = Math.PI * 2, DEG2RAD = Math.PI / 180, EPSILON = 1e-6;
+  // Player (Design.md: health 100, every hit exactly 50, i-frames 1.2 s)
+  const PLAYER_BASE_SPEED = 215, PLAYER_BASE_RADIUS = 14, PLAYER_SMALL_RADIUS = 11;
+  const PLAYER_MAX_HEALTH = 100, PLAYER_HIT_DAMAGE = 50, PLAYER_IFRAMES = 1.2;
+  const PERK_SPEED_MULT = 1.15, PERK_FIRERATE_MULT = 1.25, PERK_AGILE_MULT = 0.75;
+  const BLINK_INTERVAL = 0.1, GHOST_ALPHA = 0.45, MUZZLE_GAP = 6, BARREL_WIDTH = 3;
+  const BARREL_INSET = 0.3, SHIELD_RING_GAP = 4, SHIELD_RING_WIDTH = 2;
+  const SHIELD_RING_COLOR = '#4defff';  // cyan shield ring
+  // Abilities
+  const DASH_DISTANCE = 160, SHIELD_DURATION = 2.5, SLOWMO_DURATION = 3, GHOST_DURATION = 2;
+  // Bullets
+  const BULLET_LIFE = 2.2, BULLET_WORLD_MARGIN = 20;
+  const BULLET_GLOW_SCALE = 2.2, BULLET_GLOW_ALPHA = 0.35;
+  // Gunks
+  const GUNK_ENTRY_FIRE_MIN = 1, GUNK_ENTRY_FIRE_MAX = 2.5;  // s, staggered entry
+  const GUNK_STEER_BAND = 30, GUNK_ORBIT_FLIP_RATE = 0.2;    // px, flips/s
+  const GUNK_AIM_JITTER_DEG = 4, GUNK_SPREAD3_STEP_DEG = 8;  // degrees
+  const GUNK_BURST_GAP = 0.18, GUNK_RING_COUNT = 8, GUNK_RING_SPEED_MULT = 0.6;
+  const GUNK_BULLET_RADIUS = 5, GUNK_HIT_FLASH_T = 0.12;      // px, s
+  const GUNK_WOBBLE_K = 6, GUNK_WOBBLE_AMP = 2, GUNK_WOBBLE_MIN_R = 2;
+  const GUNK_EYE_FORWARD = 0.35, GUNK_EYE_SIDE = 0.42, GUNK_EYE_SIZE = 0.22;
+  const GUNK_EYE_COLOR = '#ffffff', GUNK_FLASH_COLOR = 'rgba(255, 255, 255, 0.65)';
+  // Shapes
+  const STAR_POINTS = 5, STAR_INNER_RATIO = 0.5;
+  const PLAYER_TIMER_KEYS = ['invuln', 'shieldT', 'ghostT', 'slowmoT', 'abilityCdRemaining'];
+  const EMPTY_RECTS = [];   // moveCircle default obstacles
+  const PLAYER_START = { x: Engine.W / 2, y: Engine.H / 2 };  // world center
+
+  /* ---- Module-local helpers ---- */
+  /** True when the circle (x, y, r) intersects any rect {x, y, w, h}. */
+  function circleHitsRects(x, y, r, rects) {
+    for (let i = 0; i < rects.length; i++) {
+      if (Engine.utils.circleRect(x, y, r, rects[i])) return true;
+    }
+    return false;
+  }
+
+  /** Fills a circle at (x, y) with radius `r` in `color`. */
+  function fillCircle(ctx, x, y, r, color) {
+    ctx.fillStyle = color;
+    ctx.beginPath();
+    ctx.arc(x, y, r, 0, TAU);
+    ctx.fill();
+  }
+
+  /** Moves an entity ({pos, radius, _circle}) via moveCircle, syncing pos. */
+  function slidePos(ent, dx, dy, obstacles) {
+    ent._circle.x = ent.pos.x;
+    ent._circle.y = ent.pos.y;
+    moveCircle(ent._circle, dx, dy, obstacles);
+    ent.pos.x = ent._circle.x;
+    ent.pos.y = ent._circle.y;
+  }
+
+  /** Begins a closed polygon path — regular, or starred when innerR > 0. */
+  function tracePoly(ctx, x, y, r, sides, start, innerR) {
+    const steps = innerR > 0 ? sides * 2 : sides;
+    for (let i = 0; i < steps; i++) {
+      const a = start + (i * TAU) / steps;
+      const rr = innerR > 0 && i % 2 === 1 ? innerR : r;
+      const px = x + Math.cos(a) * rr, py = y + Math.sin(a) * rr;
+      if (i === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
+    }
+    ctx.closePath();
+  }
+
+  /** Begins the character shape path; unknown shapes fall back to circle. */
+  function traceShape(ctx, shape, x, y, r) {
+    ctx.beginPath();
+    if (shape === 'square') tracePoly(ctx, x, y, r, 4, -Math.PI / 4);
+    else if (shape === 'triangle') tracePoly(ctx, x, y, r, 3, -Math.PI / 2);
+    else if (shape === 'diamond') tracePoly(ctx, x, y, r, 4, -Math.PI / 2);
+    else if (shape === 'star') tracePoly(ctx, x, y, r, STAR_POINTS, -Math.PI / 2, r * STAR_INNER_RATIO);
+    else ctx.arc(x, y, r, 0, TAU);
+  }
+
+  /* ---- Movement (public API) ---- */
+  /**
+   * Moves a circle by (dx, dy) with axis-separated sliding against obstacle
+   * rects, then clamps it inside the world bounds. Writes the result back
+   * into `ent` and returns it.
+   * @param {{x: number, y: number, radius: number}} ent circle to move
+   * @param {number} dx horizontal step (px)
+   * @param {number} dy vertical step (px)
+   * @param {Array<{x: number, y: number, w: number, h: number}>} [obstacles]
+   * @returns {{x: number, y: number}} the new position
+   */
+  function moveCircle(ent, dx, dy, obstacles) {
+    const rects = obstacles || EMPTY_RECTS;
+    const r = ent.radius;
+    let x = ent.x + dx;
+    if (circleHitsRects(x, ent.y, r, rects)) x = ent.x;  // blocked on x: revert
+    let y = ent.y + dy;
+    if (circleHitsRects(x, y, r, rects)) y = ent.y;      // blocked on y: revert
+    ent.x = Engine.utils.clamp(x, r, Engine.W - r);
+    ent.y = Engine.utils.clamp(y, r, Engine.H - r);
+    return { x: ent.x, y: ent.y };
+  }
+
+  /* ---- Player ---- */
+  /** The player: rolled loadout, movement, firing, abilities, fixed 50-dmg hits. */
+  class Player {
+    /** @param {object} run a Randomizer.run() result (character, gun, ability). */
+    constructor(run) {
+      const perkId = run.character.perk ? run.character.perk.id : null;
+      const has = (id) => perkId === id;
+      this.character = run.character; this.gun = run.gun; this.ability = run.ability;
+      this.pos = { x: PLAYER_START.x, y: PLAYER_START.y };
+      this.radius = has('small') ? PLAYER_SMALL_RADIUS : PLAYER_BASE_RADIUS;
+      this.speed = PLAYER_BASE_SPEED * (has('speed') ? PERK_SPEED_MULT : 1);
+      this.effectiveFireRate = run.gun.fireRate * (has('firerate') ? PERK_FIRERATE_MULT : 1);
+      this.effectiveAbilityCd = run.ability.cooldown * (has('agile') ? PERK_AGILE_MULT : 1);
+      this.health = this.maxHealth = PLAYER_MAX_HEALTH;
+      this.fireCd = this.abilityCdRemaining = 0;  // shot + ability cooldowns (s)
+      this.invuln = this.shieldT = this.ghostT = this.slowmoT = 0;
+      this.repulsePulse = false;  // set once by 'repel'; Game consumes & resets
+      this.lastAim = { x: 1, y: 0 }; this.animT = 0;  // aim + blink clock
+      this._circle = { x: 0, y: 0, radius: this.radius };  // moveCircle scratch
+    }
+
+    /** True when health reached 0. */
+    get died() { return this.health <= 0; }
+
+    /** True when the ability can be activated now. */
+    get abilityReady() { return this.abilityCdRemaining <= 0; }
+
+    /** True while slowmo is active (Game maps this onto Engine.timeScale). */
+    get slowmoActive() { return this.slowmoT > 0; }
+
+    /**
+     * Advances the player one step: movement, aim, firing, ability, timers.
+     * @param {number} dt capped, time-scaled seconds
+     * @param {object} env { move:{x,y}, aim:{x,y}, firing, useAbility,
+     *   enemies, obstacles, spawnBullet(b), time }
+     */
+    update(dt, env) {
+      this.animT += dt;
+      const mv = env.move, mlen = Math.hypot(mv.x, mv.y);
+      if (mlen >= EPSILON) {  // normalized move at full speed
+        const step = this.speed * dt;
+        slidePos(this, (mv.x / mlen) * step, (mv.y / mlen) * step, env.obstacles);
+      }
+      const aim = env.aim, alen = Math.hypot(aim.x, aim.y);
+      if (alen >= EPSILON) {  // store normalized aim in lastAim
+        this.lastAim.x = aim.x / alen;
+        this.lastAim.y = aim.y / alen;
+      }
+      this._fire(dt, env);
+      if (env.useAbility && this.abilityCdRemaining <= 0) this._useAbility(env);
+      for (const k of PLAYER_TIMER_KEYS) this[k] = Math.max(0, this[k] - dt);
+    }
+
+    // Ticks the fire cooldown and, while firing, spawns a gun volley.
+    _fire(dt, env) {
+      const interval = 1 / this.effectiveFireRate;
+      this.fireCd -= dt;
+      if (this.fireCd < -interval) this.fireCd = -interval;  // huge-dt clamp
+      if (!env.firing || this.fireCd > 0) return;
+      const gun = this.gun, v = gun.bulletSpeed;
+      const count = Math.max(1, gun.bulletCount || 1);
+      const stepA = count > 1 ? ((gun.spread || 0) * DEG2RAD) / (count - 1) : 0;
+      const base = Math.atan2(this.lastAim.y, this.lastAim.x);
+      const mx = this.pos.x + this.lastAim.x * (this.radius + MUZZLE_GAP);
+      const my = this.pos.y + this.lastAim.y * (this.radius + MUZZLE_GAP);
+      for (let i = 0; i < count; i++) {
+        const a = base + (i - (count - 1) / 2) * stepA;
+        env.spawnBullet(new Entities.Bullet({ x: mx, y: my,
+          vx: Math.cos(a) * v, vy: Math.sin(a) * v,
+          r: gun.bulletSize, dmg: gun.damage, color: gun.color,
+          fromPlayer: true, life: BULLET_LIFE }));
+      }
+      this.fireCd += interval;
+    }
+
+    // Activates the rolled ability by id and starts its cooldown.
+    _useAbility(env) {
+      const id = this.ability.id;
+      if (id === 'dash') {
+        const mv = env.move, len = Math.hypot(mv.x, mv.y);
+        const dir = len >= EPSILON ? { x: mv.x / len, y: mv.y / len } : this.lastAim;
+        slidePos(this, dir.x * DASH_DISTANCE, dir.y * DASH_DISTANCE, env.obstacles);
+      } else if (id === 'shield') this.shieldT = SHIELD_DURATION;
+      else if (id === 'slowmo') this.slowmoT = SLOWMO_DURATION;
+      else if (id === 'ghost') this.ghostT = GHOST_DURATION;
+      else if (id === 'repel') this.repulsePulse = true;
+      this.abilityCdRemaining = this.effectiveAbilityCd;
+    }
+
+    /**
+     * Applies one incoming hit.
+     * @param {number} [dmg] API compatibility only; Design.md fixes every
+     *   player hit at exactly 50, so the value never alters the damage.
+     * @returns {{blocked: boolean, health: number}} blocked=true while
+     *   invulnerable (invuln/shield/ghost); a real hit costs exactly 50
+     *   health and starts 1.2 s of invulnerability.
+     */
+    hit(dmg = PLAYER_HIT_DAMAGE) {
+      if (this.invuln > 0 || this.shieldT > 0 || this.ghostT > 0) {
+        return { blocked: true, health: this.health };
+      }
+      this.health = Math.max(0, this.health - PLAYER_HIT_DAMAGE);
+      this.invuln = PLAYER_IFRAMES;
+      return { blocked: false, health: this.health };
+    }
+
+    /** Draws body shape, gun barrel, shield ring, ghost alpha, blink.
+     * @param {CanvasRenderingContext2D} ctx */
+    draw(ctx) {
+      if (this.invuln > 0 && Math.floor(this.animT / BLINK_INTERVAL) % 2 === 1) {
+        return;  // blink: hidden phase (~100 ms each)
+      }
+      const prevAlpha = ctx.globalAlpha;
+      if (this.ghostT > 0) ctx.globalAlpha = prevAlpha * GHOST_ALPHA;
+      traceShape(ctx, this.character.shape, this.pos.x, this.pos.y, this.radius);
+      ctx.fillStyle = this.character.color;
+      ctx.fill();
+      const { x, y } = this.pos, ax = this.lastAim.x, ay = this.lastAim.y, rr = this.radius;
+      ctx.strokeStyle = this.gun.color;
+      ctx.lineWidth = BARREL_WIDTH;
+      ctx.beginPath();
+      ctx.moveTo(x + ax * rr * BARREL_INSET, y + ay * rr * BARREL_INSET);
+      ctx.lineTo(x + ax * (rr + MUZZLE_GAP), y + ay * (rr + MUZZLE_GAP));
+      ctx.stroke();
+      ctx.globalAlpha = prevAlpha;
+      if (this.shieldT > 0) {
+        ctx.strokeStyle = SHIELD_RING_COLOR;
+        ctx.lineWidth = SHIELD_RING_WIDTH;
+        ctx.beginPath();
+        ctx.arc(x, y, rr + SHIELD_RING_GAP, 0, TAU);
+        ctx.stroke();
+      }
+    }
+  }
+
+  /* ---- Gunk (enemy) ---- */
+  /** One gunk enemy: orbits the player at keepDist and fires its pattern. */
+  class Gunk {
+    /**
+     * @param {object} type a Randomizer.enemyType() roll
+     * @param {number} x spawn x (px)
+     * @param {number} y spawn y (px)
+     * @param {number} statMult wave multiplier for speed and fire rate
+     * @param {Randomizer.Rng} rng run rng (entry delay, orbit drift, aim)
+     */
+    constructor(type, x, y, statMult, rng) {
+      this.type = type; this.rng = rng; this.pos = { x, y };
+      this.radius = type.radius; this.hp = type.hp;
+      this.speed = type.speed * statMult; this.fireRate = type.fireRate * statMult;
+      this.fireCd = rng.range(GUNK_ENTRY_FIRE_MIN, GUNK_ENTRY_FIRE_MAX);
+      this.orbitDir = rng.chance(0.5) ? 1 : -1;
+      this.wobblePhase = rng.range(0, TAU);
+      this.hitFlashT = 0; this.burstQueue = [];  // flash timer + burst3 queue
+      this.lastPlayerDir = { x: 1, y: 0 }; this.animT = 0;  // eye dir + clock
+      this._circle = { x: 0, y: 0, radius: this.radius };  // moveCircle scratch
+    }
+
+    /**
+     * Advances the gunk one step: steering, firing, hit-flash timer.
+     * @param {number} dt capped, time-scaled seconds
+     * @param {object} env { player:{x,y}, obstacles, spawnBullet(b), time }
+     */
+    update(dt, env) {
+      this.animT += dt;
+      this._steer(dt, env);
+      this._fire(dt, env);
+      this.hitFlashT = Math.max(0, this.hitFlashT - dt);
+    }
+
+    // Approaches / retreats / orbits the player, sliding via moveCircle.
+    _steer(dt, env) {
+      const p = env.player;
+      let dx = p.x - this.pos.x, dy = p.y - this.pos.y;
+      const d = Math.hypot(dx, dy) || 1;  // avoid division by zero
+      dx /= d; dy /= d;
+      this.lastPlayerDir.x = dx; this.lastPlayerDir.y = dy;
+      let sx = dx, sy = dy;  // default: approach the player
+      const keep = this.type.keepDist;
+      if (d < keep - GUNK_STEER_BAND) { sx = -dx; sy = -dy; }  // too close: back off
+      else if (d <= keep + GUNK_STEER_BAND) {
+        if (this.rng.chance(dt * GUNK_ORBIT_FLIP_RATE)) this.orbitDir *= -1;
+        sx = -dy * this.orbitDir; sy = dx * this.orbitDir;  // orbit sideways
+      }
+      const step = this.speed * dt;
+      slidePos(this, sx * step, sy * step, env.obstacles);
+    }
+
+    // Ticks the fire cooldown, drains the burst queue, starts new volleys.
+    _fire(dt, env) {
+      this.fireCd -= dt;
+      for (let i = 0; i < this.burstQueue.length; i++) this.burstQueue[i] -= dt;
+      while (this.burstQueue.length > 0 && this.burstQueue[0] <= 0) {
+        this._spawnAimed(env, this._aimAngle(env));  // re-aimed per burst shot
+        this.burstQueue.shift();
+      }
+      if (this.fireCd <= 0 && this.burstQueue.length === 0) {
+        this._startVolley(env);
+        this.fireCd = 1 / this.fireRate;
+      }
+    }
+
+    // Angle to the player with ±GUNK_AIM_JITTER_DEG of rng inaccuracy.
+    _aimAngle(env) {
+      const p = env.player;
+      const base = Math.atan2(p.y - this.pos.y, p.x - this.pos.x);
+      const jitter = this.rng.range(-GUNK_AIM_JITTER_DEG, GUNK_AIM_JITTER_DEG);
+      return base + jitter * DEG2RAD;
+    }
+
+    // Starts one volley of the type's pattern (aimed/spread3/burst3/ring8).
+    _startVolley(env) {
+      const pattern = this.type.pattern;
+      if (pattern === 'spread3') {
+        const base = this._aimAngle(env);
+        for (let i = -1; i <= 1; i++) {
+          this._spawnAimed(env, base + i * GUNK_SPREAD3_STEP_DEG * DEG2RAD);
+        }
+      } else if (pattern === 'burst3') {
+        this.burstQueue = [0, GUNK_BURST_GAP, GUNK_BURST_GAP * 2];  // fired later
+      } else if (pattern === 'ring8') {
+        const base = this._aimAngle(env), v = this.type.bulletSpeed * GUNK_RING_SPEED_MULT;
+        for (let i = 0; i < GUNK_RING_COUNT; i++) {
+          const a = base + (i * TAU) / GUNK_RING_COUNT;
+          this._spawnBullet(env, Math.cos(a) * v, Math.sin(a) * v);
+        }
+      } else {  // 'aimed' (safe default for unknown pattern ids)
+        this._spawnAimed(env, this._aimAngle(env));
+      }
+    }
+
+    // Spawns one bullet along `angle` at the type's full bullet speed.
+    _spawnAimed(env, angle) {
+      const v = this.type.bulletSpeed;
+      this._spawnBullet(env, Math.cos(angle) * v, Math.sin(angle) * v);
+    }
+
+    // Spawns one enemy bullet (always 50 damage, Design.md) at the gunk pos.
+    _spawnBullet(env, vx, vy) {
+      env.spawnBullet(new Entities.Bullet({ x: this.pos.x, y: this.pos.y, vx, vy,
+        r: GUNK_BULLET_RADIUS, dmg: PLAYER_HIT_DAMAGE, color: this.type.color,
+        fromPlayer: false, life: BULLET_LIFE }));
+    }
+
+    /**
+     * Applies damage from a player bullet.
+     * @param {number} dmg gun damage (1–3 vs enemy hp)
+     * @returns {boolean} true when the gunk died (hp <= 0).
+     */
+    hit(dmg) {
+      this.hp -= dmg;
+      this.hitFlashT = GUNK_HIT_FLASH_T;
+      return this.hp <= 0;
+    }
+
+    /** Draws a wobbling blob with player-watching eyes and a hit flash.
+     * @param {CanvasRenderingContext2D} ctx */
+    draw(ctx) {
+      const wobble = Math.sin(this.animT * GUNK_WOBBLE_K + this.wobblePhase);
+      const r = Math.max(GUNK_WOBBLE_MIN_R, this.radius + wobble * GUNK_WOBBLE_AMP);
+      fillCircle(ctx, this.pos.x, this.pos.y, r, this.type.color);
+      const fx = this.lastPlayerDir.x, fy = this.lastPlayerDir.y, px = -fy, py = fx;
+      const eyeR = this.radius * GUNK_EYE_SIZE;
+      const fwd = GUNK_EYE_FORWARD * this.radius, side = GUNK_EYE_SIDE * this.radius;
+      for (let s = -1; s <= 1; s += 2) {
+        fillCircle(ctx, this.pos.x + fx * fwd + px * side * s,
+          this.pos.y + fy * fwd + py * side * s, eyeR, GUNK_EYE_COLOR);
+      }
+      if (this.hitFlashT > 0) fillCircle(ctx, this.pos.x, this.pos.y, r, GUNK_FLASH_COLOR);
+    }
+  }
+
+  /* ---- Bullet ---- */
+  /** A single bullet, shared by the player and the gunks. */
+  class Bullet {
+    /** @param {object} b { x, y, vx, vy, r, dmg, color, fromPlayer, life } */
+    constructor({ x, y, vx, vy, r, dmg, color, fromPlayer, life = BULLET_LIFE }) {
+      this.x = x; this.y = y; this.vx = vx; this.vy = vy;
+      this.r = r; this.dmg = dmg; this.color = color;
+      this.fromPlayer = fromPlayer; this.life = life;
+    }
+
+    /**
+     * Advances the bullet and ages it.
+     * @param {number} dt seconds
+     * @returns {boolean} false when life expired or it left the world
+     *   (with a 20 px margin); true while it should stay alive.
+     */
+    update(dt) {
+      this.x += this.vx * dt;
+      this.y += this.vy * dt;
+      this.life -= dt;
+      if (this.life <= 0) return false;
+      const m = BULLET_WORLD_MARGIN;
+      return this.x > -m && this.x < Engine.W + m && this.y > -m && this.y < Engine.H + m;
+    }
+
+    /** Draws a translucent outer glow around a bright core circle.
+     * @param {CanvasRenderingContext2D} ctx */
+    draw(ctx) {
+      const prevAlpha = ctx.globalAlpha;
+      ctx.globalAlpha = prevAlpha * BULLET_GLOW_ALPHA;
+      fillCircle(ctx, this.x, this.y, this.r * BULLET_GLOW_SCALE, this.color);
+      ctx.globalAlpha = prevAlpha;
+      fillCircle(ctx, this.x, this.y, this.r, this.color);
+    }
+  }
+
+  // Public API (SPEC §6.3).
+  return { moveCircle, Player, Gunk, Bullet };
+})();
