@@ -148,9 +148,10 @@ const Engine = (() => {
     if (document.hidden && api.state === 'playing') api.setState('paused');
   }
 
-  /** Window blur: clear held keys (stuck-key guard) and auto-pause play. */
+  /** Window blur: clear held keys/pointer (stuck-input guard) and auto-pause. */
   function onBlur() {
     api.input.keys.clear();
+    api.input.pointer.down = false;
     if (api.state === 'playing') api.setState('paused');
   }
 

@@ -102,7 +102,7 @@ const Effects = (() => {
         const AC = window.AudioContext || window.webkitAudioContext;
         if (typeof AC === 'function') audioCtx = new AC();
       }
-      if (audioCtx && audioCtx.state === 'suspended') audioCtx.resume();
+      if (audioCtx && audioCtx.state === 'suspended') audioCtx.resume().catch(() => {});
     } catch (e) {
       audioCtx = null; // audio can never take the game down
     }
@@ -116,7 +116,7 @@ const Effects = (() => {
   function playVoice(v) {
     if (muted || !audioCtx) return;
     try {
-      if (audioCtx.state === 'suspended') audioCtx.resume();
+      if (audioCtx.state === 'suspended') audioCtx.resume().catch(() => {});
       const t0 = audioCtx.currentTime + v.delay;
       const osc = audioCtx.createOscillator();
       const gain = audioCtx.createGain();

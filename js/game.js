@@ -13,7 +13,7 @@
 
 const Game = (() => {
   /* ---- Tuning constants (SPEC §4, §8) ---- */
-  const WAVE_BASE_COUNT = 2;        // gunks in wave 1 = 2 + wave
+  const WAVE_BASE_COUNT = 1;        // gunks in wave 1 = 1 + wave (gentle start)
   const WAVE_MAX_COUNT = 9;         // per-wave spawn cap
   const WAVE_STAT_STEP = 0.06;      // enemy speed/fire rate growth per wave
   const WAVE_STAT_CAP = 1.5;        // ...capped at +50%
@@ -27,12 +27,11 @@ const Game = (() => {
   const REPEL_RADIUS = 180;         // px: Stink Burst clear radius
   const REPEL_KNOCKBACK = 240;      // px: Stink Burst gunk knockback
   const CONTACT_KNOCKBACK = 60;     // px: gunk shoved away after touching you
-  const JOYSTICK_RADIUS = 60;       // px of drag for full speed (touch)
-  const JOYSTICK_DEADZONE = 8;      // px of touch deadzone
   const SLOWMO_SCALE = 0.45;        // Engine.timeScale during Gunk Time
-  const FLOOR_CELL = 48;            // px between floor pattern cells
-  const MENU_BG_ALPHA = 0.35;       // dimmed preview map in the menu
-  const TAU = Math.PI * 2;
+  const SHAKE_PLAYER_HIT = 8;       // screen shake magnitudes, px
+  const SHAKE_REPEL = 6;
+  const SHAKE_GAMEOVER = 10;
+  const KNOCK_STEP = 20;            // px: knockback sub-steps can't tunnel walls
   const BEST_KEY = 'randomly-gunk-best';
   const ABILITY_SHORT = {
     dash: 'DASH', shield: 'SHIELD', slowmo: 'SLOW', ghost: 'GHOST', repel: 'REPEL',
@@ -41,7 +40,8 @@ const Game = (() => {
     'score', 'best', 'wave', 'health-wrap', 'health-fill', 'health-label',
     'ability-btn', 'ability-cd', 'btn-pause', 'btn-mute', 'announce',
     'ov-menu', 'ov-pause', 'ov-over', 'run-char', 'run-gun', 'run-ability',
-    'btn-start', 'btn-reroll', 'btn-resume', 'btn-restart-p', 'btn-restart',
+    'btn-start', 'btn-reroll', 'btn-resume', 'btn-restart-p', 'btn-menu-p',
+    'btn-restart',
     'final-score', 'final-best', 'final-waves', 'over-summary',
   ];
   const OVERLAYS = ['ov-menu', 'ov-pause', 'ov-over'];
@@ -61,8 +61,6 @@ const Game = (() => {
   let best = 0;
   let time = 0;            // world clock, s
   let useAbility = false;  // one-frame ability request (E key / HUD button)
-  let touchActive = false; // virtual joystick engaged
-  const touchOrigin = { x: 0, y: 0 };
   const dom = {};          // cached elements, keyed by DOM id
   const hud = {};          // last written HUD values (DOM writes only on change)
 
@@ -76,9 +74,10 @@ const Game = (() => {
   };
   const knockScratch = { x: 0, y: 0, radius: 0 };  // moveCircle input for knockback
 
-  /** Route a player bullet into the active list. @param {object} b bullet */
+  /** Route a player bullet into the active list (with the firing blip). */
   function pushPlayerBullet(b) {
     playerBullets.push(b);
+    Effects.sfx.shoot();
   }
 
   /** Route an enemy bullet into the active list. @param {object} b bullet */
@@ -180,59 +179,7 @@ const Game = (() => {
     }
   }
 
-  /* ---- Input interpretation ---- */
-  /** -1..1 move intent: touch joystick first, then WASD/arrows. */
-  function readMove() {
-    const move = playerEnv.move;
-    if (touchActive) {
-      const px = Engine.input.pointer.x - touchOrigin.x;
-      const py = Engine.input.pointer.y - touchOrigin.y;
-      const len = Math.hypot(px, py);
-      if (len < JOYSTICK_DEADZONE) {
-        move.x = 0; move.y = 0;
-        return;
-      }
-      const k = Math.min(1, len / JOYSTICK_RADIUS) / len;  // analog, capped at 1
-      move.x = px * k;
-      move.y = py * k;
-      return;
-    }
-    const keys = Engine.input.keys;
-    const left = keys.has('KeyA') || keys.has('ArrowLeft');
-    const right = keys.has('KeyD') || keys.has('ArrowRight');
-    const up = keys.has('KeyW') || keys.has('ArrowUp');
-    const down = keys.has('KeyS') || keys.has('ArrowDown');
-    move.x = (right ? 1 : 0) - (left ? 1 : 0);
-    move.y = (down ? 1 : 0) - (up ? 1 : 0);
-  }
-
-  /** Aim vector: mouse position on desktop, nearest gunk on touch. */
-  function readAim() {
-    const aim = playerEnv.aim;
-    if (!Engine.input.hasTouch) {
-      aim.x = Engine.input.pointer.x;
-      aim.y = Engine.input.pointer.y;
-      return;
-    }
-    let nearest = null;
-    let bestD2 = Infinity;
-    for (const g of gunks) {
-      const d2 = Engine.utils.dist2(player.pos.x, player.pos.y, g.pos.x, g.pos.y);
-      if (d2 < bestD2) { bestD2 = d2; nearest = g; }
-    }
-    if (nearest) {
-      aim.x = nearest.pos.x - player.pos.x;
-      aim.y = nearest.pos.y - player.pos.y;
-    } else {
-      aim.x = 0; aim.y = 0;  // keeps the player's previous aim
-    }
-  }
-
-  /** True while the player should be firing (auto-fire on touch). */
-  function readFiring() {
-    if (Engine.input.hasTouch) return true;
-    return Engine.input.pointer.down || Engine.input.keys.has('Space');
-  }
+  /* ---- Input interpretation (delegated to Controls, js/controls.js) ---- */
 
   /* ---- Waves & spawning ---- */
   /** Queue the next wave's gunk types and announce it. */
@@ -269,17 +216,24 @@ const Game = (() => {
       }
       if (!blocked) return { x, y };
     }
-    // Fallback: the corner farthest from the player.
-    let bx = SPAWN_EDGE_INSET, by = SPAWN_EDGE_INSET, bd = -1;
+    // Fallback: the farthest corner that is clear of obstacles (last resort:
+    // the farthest corner of all, so a wave can never stall on a spawn).
     const corners = [
       [SPAWN_EDGE_INSET, SPAWN_EDGE_INSET], [w - SPAWN_EDGE_INSET, SPAWN_EDGE_INSET],
       [SPAWN_EDGE_INSET, h - SPAWN_EDGE_INSET], [w - SPAWN_EDGE_INSET, h - SPAWN_EDGE_INSET],
     ];
+    let best = null, bestClear = null, bd = -1, bdc = -1;
     for (const c of corners) {
       const d2 = Engine.utils.dist2(c[0], c[1], player.pos.x, player.pos.y);
-      if (d2 > bd) { bd = d2; bx = c[0]; by = c[1]; }
+      let blocked = false;
+      for (const o of run.map.obstacles) {
+        if (Engine.utils.circleRect(c[0], c[1], radius, o)) { blocked = true; break; }
+      }
+      if (!blocked && d2 > bdc) { bdc = d2; bestClear = c; }
+      if (d2 > bd) { bd = d2; best = c; }
     }
-    return { x: bx, y: by };
+    const pick = bestClear || best;
+    return { x: pick[0], y: pick[1] };
   }
 
   /** Drain the spawn queue, then progress intermission/wave states. */
@@ -303,16 +257,20 @@ const Game = (() => {
   /** The shared "you took 50" feedback: flash, shake, sound. */
   function onPlayerHit() {
     Effects.hitFlash();
-    Effects.shake(8);
+    Effects.shake(SHAKE_PLAYER_HIT);
     Effects.sfx.playerHurt();
   }
 
-  /** Shove a gunk by (dx, dy), sliding on obstacles and clamped to the world. */
+  /** Shove a gunk by (dx, dy) in wall-safe sub-steps: moveCircle only checks
+   *  the endpoint, so one big step could tunnel a thin wall (240 > 60 + 2r). */
   function knockGunk(g, dx, dy) {
+    const steps = Math.max(1, Math.ceil(Math.max(Math.abs(dx), Math.abs(dy)) / KNOCK_STEP));
     knockScratch.x = g.pos.x;
     knockScratch.y = g.pos.y;
     knockScratch.radius = g.radius;
-    Entities.moveCircle(knockScratch, dx, dy, run.map.obstacles);
+    for (let i = 0; i < steps; i++) {
+      Entities.moveCircle(knockScratch, dx / steps, dy / steps, run.map.obstacles);
+    }
     g.pos.x = knockScratch.x;
     g.pos.y = knockScratch.y;
   }
@@ -320,7 +278,7 @@ const Game = (() => {
   /** Stink Burst: clear enemy bullets and knock gunks away (SPEC §5). */
   function doRepel() {
     Effects.ring(player.pos.x, player.pos.y, '#ffffff');
-    Effects.shake(6);
+    Effects.shake(SHAKE_REPEL);
     const r2 = REPEL_RADIUS * REPEL_RADIUS;
     for (let i = enemyBullets.length - 1; i >= 0; i--) {
       const b = enemyBullets[i];
@@ -340,7 +298,7 @@ const Game = (() => {
   }
 
   /* ---- Simulation ---- */
-  /** Push overlapping gunks apart (pairwise, no allocation). */
+  /** Push overlapping gunks apart, sliding on obstacles (no wall clipping). */
   function separateGunks() {
     for (let i = 0; i < gunks.length; i++) {
       const a = gunks[i];
@@ -353,8 +311,8 @@ const Game = (() => {
         const d = Math.sqrt(d2);
         const push = (min - d) / 2;
         const nx = (dx / d) * push, ny = (dy / d) * push;
-        a.pos.x -= nx; a.pos.y -= ny;
-        b.pos.x += nx; b.pos.y += ny;
+        knockGunk(a, -nx, -ny);
+        knockGunk(b, nx, ny);
       }
     }
   }
@@ -407,8 +365,14 @@ const Game = (() => {
       if (dead) Effects.burst(b.x, b.y, b.color, 4);
       if (!dead && Engine.utils.circleCircle(b.x, b.y, b.r,
           player.pos.x, player.pos.y, player.radius)) {
-        dead = true;
-        if (!player.hit(PLAYER_HIT_DAMAGE).blocked) onPlayerHit();
+        const res = player.hit(PLAYER_HIT_DAMAGE);
+        if (res.blocked) {
+          // Ghost lets bullets pass through untouched; shield/i-frames absorb.
+          dead = !player.ghostActive;
+        } else {
+          dead = true;
+          onPlayerHit();
+        }
       }
       if (dead) enemyBullets.splice(i, 1);
     }
@@ -426,9 +390,9 @@ const Game = (() => {
   /** One playing tick: player, waves, gunks, bullets, collisions, HUD. */
   function updatePlaying(dt) {
     time += dt;
-    readMove();
-    readAim();
-    playerEnv.firing = readFiring();
+    Controls.readMove(playerEnv.move);
+    Controls.readAim(playerEnv.aim, player.pos, gunks);
+    playerEnv.firing = Controls.readFiring();
     playerEnv.useAbility = useAbility;
     playerEnv.obstacles = run.map.obstacles;
     playerEnv.time = time;
@@ -465,62 +429,12 @@ const Game = (() => {
   }
 
   /* ---- Rendering ---- */
-  /** The map background: base fill, floor pattern, obstacle rects. */
-  function drawMap(ctx, map) {
-    const pal = map.palette;
-    ctx.fillStyle = pal.bg;
-    ctx.fillRect(0, 0, Engine.W, Engine.H);
-    drawFloor(ctx, pal, map.pattern);
-    ctx.lineWidth = 2;
-    for (const o of map.obstacles) {
-      ctx.fillStyle = pal.wall;
-      ctx.fillRect(o.x, o.y, o.w, o.h);
-      ctx.strokeStyle = pal.wallEdge;
-      ctx.strokeRect(o.x + 1, o.y + 1, o.w - 2, o.h - 2);
-    }
-  }
-
-  /** One of three floor patterns in low-contrast palette tones. */
-  function drawFloor(ctx, pal, pattern) {
-    if (pattern === 'dots') {
-      let row = 0;
-      for (let y = FLOOR_CELL; y < Engine.H; y += FLOOR_CELL, row++) {
-        const shift = (row % 2) * FLOOR_CELL / 2;
-        ctx.fillStyle = row % 2 === 0 ? pal.floorA : pal.floorB;
-        for (let x = FLOOR_CELL / 2 + shift; x < Engine.W; x += FLOOR_CELL) {
-          ctx.fillRect(x - 1.5, y - 1.5, 3, 3);
-        }
-      }
-    } else if (pattern === 'checkers') {
-      ctx.fillStyle = pal.floorA;
-      let row = 0;
-      for (let y = 0; y < Engine.H; y += FLOOR_CELL, row++) {
-        let col = 0;
-        for (let x = 0; x < Engine.W; x += FLOOR_CELL, col++) {
-          if ((row + col) % 2 === 0) ctx.fillRect(x, y, FLOOR_CELL, FLOOR_CELL);
-        }
-      }
-    } else {  // 'grid'
-      ctx.strokeStyle = pal.floorA;
-      ctx.lineWidth = 1;
-      ctx.beginPath();
-      for (let x = FLOOR_CELL; x < Engine.W; x += FLOOR_CELL) {
-        ctx.moveTo(x + 0.5, 0);
-        ctx.lineTo(x + 0.5, Engine.H);
-      }
-      for (let y = FLOOR_CELL; y < Engine.H; y += FLOOR_CELL) {
-        ctx.moveTo(0, y + 0.5);
-        ctx.lineTo(Engine.W, y + 0.5);
-      }
-      ctx.stroke();
-    }
-  }
-
-  /** The live world: map, gunks, bullets, player, then effects on top. */
+  /** The live world: cached map, gunks, bullets, player, then effects. */
   function drawScene(ctx) {
     if (!run) return;
     Effects.applyShake(ctx);
-    drawMap(ctx, run.map);
+    World.draw(ctx);
+    Controls.drawJoystick(ctx);
     for (const g of gunks) g.draw(ctx);
     for (const b of enemyBullets) b.draw(ctx);
     for (const b of playerBullets) b.draw(ctx);
@@ -531,11 +445,7 @@ const Game = (() => {
 
   /** Menu backdrop: the upcoming run's map, dimmed. */
   function drawMenuBackground(ctx) {
-    if (!previewRun) return;
-    ctx.save();
-    ctx.globalAlpha = MENU_BG_ALPHA;
-    drawMap(ctx, previewRun.map);
-    ctx.restore();
+    World.drawMenu(ctx);
   }
 
   /* ---- Run lifecycle ---- */
@@ -549,6 +459,7 @@ const Game = (() => {
       + previewRun.ability.desc + ' · seed ' + previewRun.seed;
     dom['ability-btn'].setAttribute('aria-label',
       'Use ability: ' + previewRun.ability.name + ' (E)');
+    World.build(previewRun.map);  // menu backdrop
     updateHud();
   }
 
@@ -557,6 +468,7 @@ const Game = (() => {
     run = previewRun || Randomizer.run();
     previewRun = null;
     player = new Entities.Player(run);
+    World.build(run.map);  // cache this run's map render
     gunks.length = 0;
     playerBullets.length = 0;
     enemyBullets.length = 0;
@@ -567,7 +479,7 @@ const Game = (() => {
     score = 0;
     time = 0;
     useAbility = false;
-    touchActive = false;
+    Controls.resetTouch();
     Engine.timeScale = 1;
     updateHud();
     Engine.setState('playing');
@@ -581,14 +493,19 @@ const Game = (() => {
     }
     Engine.timeScale = 1;
     dom['final-score'].textContent = 'Score ' + score;
-    dom['final-best'].textContent = 'Best ' + best;
+    dom['final-best'].textContent = best > 0 ? 'Best ' + best : '';
     dom['final-waves'].textContent = 'Wave reached ' + wave;
     dom['over-summary'].textContent = 'Seed ' + run.seed + ' · '
       + run.character.name + ' with the ' + run.gun.name + ' · ' + run.ability.name;
     Effects.sfx.gameover();
-    Effects.shake(10);
+    Effects.shake(SHAKE_GAMEOVER);
     updateHud();
     Engine.setState('gameover');
+  }
+
+  /** Return to the menu (callers roll a fresh preview first). */
+  function toMenu() {
+    Engine.setState('menu');
   }
 
   /* ---- Events & wiring ---- */
@@ -598,13 +515,13 @@ const Game = (() => {
       Engine.togglePause();  // no-op outside playing/paused
       return;
     }
-    if (data.code === 'KeyE') useAbility = true;
+    if (data.code === 'KeyE' && Engine.state === 'playing') useAbility = true;
   }
 
   /** Engine state events, HUD/menu buttons, touch joystick tracking. */
   function bindEvents() {
     Engine.on('state:playing', () => {
-      touchActive = false;  // stale joystick state from before the pause
+      Controls.resetTouch();  // stale joystick state from before the pause
       hideOverlays();
     });
     Engine.on('state:paused', () => showOverlay('ov-pause'));
@@ -614,8 +531,9 @@ const Game = (() => {
 
     bindClick('btn-start', startRun);
     bindClick('btn-reroll', makePreview);
-    bindClick('btn-restart', () => { makePreview(); startRun(); });
+    bindClick('btn-restart', () => { makePreview(); toMenu(); });
     bindClick('btn-restart-p', () => { makePreview(); startRun(); });
+    bindClick('btn-menu-p', toMenu);
     bindClick('btn-resume', () => Engine.togglePause());
     bindClick('btn-pause', () => Engine.togglePause());
     bindClick('btn-mute', () => {
@@ -624,20 +542,8 @@ const Game = (() => {
     });
     dom['ability-btn'].addEventListener('click', () => { useAbility = true; });
 
-    // Virtual joystick: only touch pointers; positions come from Engine.input.
-    const canvas = document.getElementById('game-canvas');
-    canvas.addEventListener('pointerdown', (e) => {
-      if (e.pointerType !== 'touch') return;
-      touchActive = true;
-      touchOrigin.x = Engine.input.pointer.x;
-      touchOrigin.y = Engine.input.pointer.y;
-    });
-    const endTouch = (e) => {
-      if (e.pointerType !== 'touch') return;
-      touchActive = false;
-    };
-    canvas.addEventListener('pointerup', endTouch);
-    canvas.addEventListener('pointercancel', endTouch);
+    // All pointer/touch interpretation (joystick, aim mode) lives in Controls.
+    Controls.bind(document.getElementById('game-canvas'));
   }
 
   /* ---- Public API (SPEC §6.5) ---- */

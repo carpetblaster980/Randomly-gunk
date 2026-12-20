@@ -27,8 +27,9 @@ const Entities = (() => {
   // Gunks
   const GUNK_ENTRY_FIRE_MIN = 1, GUNK_ENTRY_FIRE_MAX = 2.5;  // s, staggered entry
   const GUNK_STEER_BAND = 30, GUNK_ORBIT_FLIP_RATE = 0.2;    // px, flips/s
+  const GUNK_ORBIT_DIR_CHANCE = 0.5;   // initial orbit direction coin flip
   const GUNK_AIM_JITTER_DEG = 4, GUNK_SPREAD3_STEP_DEG = 8;  // degrees
-  const GUNK_BURST_GAP = 0.18, GUNK_RING_COUNT = 8, GUNK_RING_SPEED_MULT = 0.6;
+  const GUNK_BURST_GAP = 0.09, GUNK_RING_COUNT = 8, GUNK_RING_SPEED_MULT = 0.6;  // burst3 spans 0.18 s total
   const GUNK_BULLET_RADIUS = 5, GUNK_HIT_FLASH_T = 0.12;      // px, s
   const GUNK_WOBBLE_K = 6, GUNK_WOBBLE_AMP = 2, GUNK_WOBBLE_MIN_R = 2;
   const GUNK_EYE_FORWARD = 0.35, GUNK_EYE_SIDE = 0.42, GUNK_EYE_SIZE = 0.22;
@@ -107,7 +108,7 @@ const Entities = (() => {
     if (circleHitsRects(x, y, r, rects)) y = ent.y;      // blocked on y: revert
     ent.x = Engine.utils.clamp(x, r, Engine.W - r);
     ent.y = Engine.utils.clamp(y, r, Engine.H - r);
-    return { x: ent.x, y: ent.y };
+    return ent;  // callers read .x/.y; avoids a per-call allocation
   }
 
   /* ---- Player ---- */
@@ -140,6 +141,9 @@ const Entities = (() => {
     /** True while slowmo is active (Game maps this onto Engine.timeScale). */
     get slowmoActive() { return this.slowmoT > 0; }
 
+    /** True while ghosting: enemy bullets pass through instead of vanishing. */
+    get ghostActive() { return this.ghostT > 0; }
+
     /**
      * Advances the player one step: movement, aim, firing, ability, timers.
      * @param {number} dt capped, time-scaled seconds
@@ -149,8 +153,8 @@ const Entities = (() => {
     update(dt, env) {
       this.animT += dt;
       const mv = env.move, mlen = Math.hypot(mv.x, mv.y);
-      if (mlen >= EPSILON) {  // normalized move at full speed
-        const step = this.speed * dt;
+      if (mlen >= EPSILON) {  // direction from mv, analog magnitude kept
+        const step = this.speed * dt * Math.min(1, mlen);
         slidePos(this, (mv.x / mlen) * step, (mv.y / mlen) * step, env.obstacles);
       }
       const aim = env.aim, alen = Math.hypot(aim.x, aim.y);
@@ -182,7 +186,7 @@ const Entities = (() => {
           r: gun.bulletSize, dmg: gun.damage, color: gun.color,
           fromPlayer: true, life: BULLET_LIFE }));
       }
-      this.fireCd += interval;
+      this.fireCd = Math.max(this.fireCd + interval, interval);  // no double shot after idle
     }
 
     // Activates the rolled ability by id and starts its cooldown.
@@ -260,7 +264,7 @@ const Entities = (() => {
       this.radius = type.radius; this.hp = type.hp;
       this.speed = type.speed * statMult; this.fireRate = type.fireRate * statMult;
       this.fireCd = rng.range(GUNK_ENTRY_FIRE_MIN, GUNK_ENTRY_FIRE_MAX);
-      this.orbitDir = rng.chance(0.5) ? 1 : -1;
+      this.orbitDir = rng.chance(GUNK_ORBIT_DIR_CHANCE) ? 1 : -1;
       this.wobblePhase = rng.range(0, TAU);
       this.hitFlashT = 0; this.burstQueue = [];  // flash timer + burst3 queue
       this.lastPlayerDir = { x: 1, y: 0 }; this.animT = 0;  // eye dir + clock

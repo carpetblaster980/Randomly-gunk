@@ -11,6 +11,9 @@ reject code that violates it.
 ## 2. Structure
 - One global object per file (see `docs/SPEC.md` §2 for load order).
 - Files stay under ~400 lines; functions under ~45 lines and do one thing.
+  Exception: the orchestrator `js/game.js` owns all the wiring and may reach
+  ~600 lines — extract a pure subsystem into its own module instead of growing
+  it past that.
 - No file knows another file's internals — only the public APIs in SPEC.md.
 
 ## 3. Naming

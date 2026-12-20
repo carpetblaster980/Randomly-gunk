@@ -83,7 +83,7 @@ const Randomizer = (() => {
   const MAP_PATTERNS = ['grid', 'dots', 'checkers'];
   const OBSTACLE_MIN_COUNT = 4, OBSTACLE_MAX_COUNT = 9;
   const OBSTACLE_MIN_W = 60, OBSTACLE_MAX_W = 200, OBSTACLE_MIN_H = 40, OBSTACLE_MAX_H = 160;
-  const OBSTACLE_GAP_PX = 24;            // reject rects touching an accepted rect inflated by this
+  const OBSTACLE_GAP_PX = 90;            // SPEC §5: rects stay >= 90 px apart
   const OBSTACLE_RETRIES = 40;           // retries per rect
   const OBSTACLE_SET_RESTARTS = 8;       // full-set restarts before the fallback
   const CENTER_CLEAR_X = 480, CENTER_CLEAR_Y = 300, CENTER_CLEAR_RADIUS = 170;

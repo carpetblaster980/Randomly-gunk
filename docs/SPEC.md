@@ -28,7 +28,9 @@ hit kills** (Design.md rule — no perk, item, or difficulty may ever change thi
   2. `js/randomizer.js`→ global `Randomizer`
   3. `js/entities.js` → global `Entities`
   4. `js/effects.js`  → global `Effects`
-  5. `js/game.js`     → global `Game` (orchestrator, written by the lead)
+  5. `js/world.js`    → global `World` (offscreen map rendering)
+  6. `js/controls.js`→ global `Controls` (input interpretation)
+  7. `js/game.js`     → global `Game` (orchestrator, written by the lead)
 - `Game.init()` is called from `js/game.js` bottom via
   `window.addEventListener('DOMContentLoaded', ...)`; it calls `Engine.init()`
   and `Engine.start()` itself.
@@ -50,15 +52,17 @@ hit kills** (Design.md rule — no perk, item, or difficulty may ever change thi
 - Player health = 100. **Every player hit (enemy bullet or enemy contact)
   deals exactly 50.** After a hit the player gets 1.2 s of invulnerability
   (blinking) so a burst cannot double-hit. Health 0 = game over.
-- Waves: wave N spawns `min(2 + N, 9)` gunks, entering staggered (0.5 s apart)
+- Waves: wave N spawns `min(1 + N, 9)` gunks, entering staggered (0.5 s apart)
   from random edge points at least 260 px from the player. Enemy speed and fire
   rate scale mildly: multiplier `min(1 + (N-1) * 0.06, 1.5)`. Clear all → 2.5 s
   intermission → next wave.
 - Score: killing a gunk earns its `points × wave`. Best score persists in
   localStorage key `randomly-gunk-best`.
 - Mute persists in localStorage key `randomly-gunk-muted`.
-- Restart after game over = **full re-roll**: new seed, character, gun, ability,
-  map. The menu also shows the next run's loadout with a "Reroll" button.
+- Restart after game over = **full re-roll**: "Play Again" returns to the menu
+  with a fresh preview (new seed, character, gun, ability, map) and the free
+  "Reroll" button; the pause overlay can also restart instantly or quit to the
+  menu.
 
 ## 5. Random content (all generated ONLY through `Randomizer`, seeded per run)
 
@@ -221,7 +225,27 @@ Effects.sfx = { shoot(), hit(), enemyDie(), playerHurt(), ability(), gameover(),
   // the AudioContext exists (unlocked by first interaction)
 ```
 
-### 6.5 `Game` (js/game.js — written by the lead, not by coder agents)
+### 6.5 `Controls` (js/controls.js)
+
+```
+Controls.bind(canvas)                    // attach pointer/touch listeners once
+Controls.readMove(out)                   // fill {x,y} with -1..1 move intent
+Controls.readAim(out, playerPos, gunks)  // fill {x,y} player-relative aim
+Controls.readFiring() -> bool            // fire intent (auto in touch mode)
+Controls.resetTouch()                    // drop stale joystick state
+Controls.drawJoystick(ctx)               // on-touch joystick indicator
+```
+
+### 6.6 `World` (js/world.js)
+
+```
+World.build(map)     // render a run's map ONCE into an offscreen 960x600
+                    // canvas (bg fill, floor pattern, obstacle walls)
+World.draw(ctx)     // blit the cached map; cheap no-op before the first build
+World.drawMenu(ctx) // blit the cached map dimmed behind the menu
+```
+
+### 6.7 `Game` (js/game.js — written by the lead, not by coder agents)
 
 `Game.init()`, `Game.frame(dt, ctx)`. Owns: run lifecycle, waves, enemy
 separation, collisions, score/HUD wiring, overlays, touch joystick + auto-aim,
@@ -239,7 +263,7 @@ ability button, pause/mute buttons, game-over summary.
 <div id="announce">            // centered wave announcement, hidden by default
 <section id="ov-menu" class="overlay">   // h1 title, run preview: #run-char, #run-gun,
   #run-ability (each shows name + desc), #btn-start, #btn-reroll, controls help
-<section id="ov-pause" class="overlay hidden">  // #btn-resume, #btn-restart-p
+<section id="ov-pause" class="overlay hidden">  // #btn-resume, #btn-restart-p, #btn-menu-p
 <section id="ov-over"  class="overlay hidden">  // #final-score, #final-best, #final-waves,
                                                  // #over-summary, #btn-restart
 ```
@@ -255,7 +279,7 @@ ability button, pause/mute buttons, game-over summary.
 | Player HP / hit damage / i-frames | 100 / 50 / 1.2 s |
 | Bullet life | 2.2 s |
 | Gunk radius | 12–20 |
-| Wave size | min(2 + wave, 9) |
+| Wave size | min(1 + wave, 9) |
 | Wave stat multiplier | min(1 + (wave−1) × 0.06, 1.5) |
 | Enemy contact damage | 50 (same as a bullet) |
 | Intermission | 2.5 s |

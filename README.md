@@ -49,8 +49,8 @@ Each run rolls, from a seed shown in the menu and on the game-over screen:
 - **Gunks** — each wave rolls enemy types: shape, speed, hit points, firing
   pattern (`aimed`, `spread3`, `burst3`, `ring8`) and points.
 
-The same seed produces the same run — share `GK-XXXXXX` codes with a friend
-to race identical loadouts. Reroll in the menu if you dislike your roll.
+The same seed always produces the same run — the menu shows the seed of your
+next roll. Reroll in the menu if you dislike it.
 
 ## Project layout
 
@@ -61,6 +61,8 @@ js/engine.js        loop, states, letterboxed canvas view, input, events
 js/randomizer.js    seeded RNG + all random content generators
 js/entities.js      player, gunks, bullets, sliding movement
 js/effects.js       particles, rings, floating text, shake, WebAudio sfx
+js/world.js         map rendering, cached per run
+js/controls.js       input: keyboard, mouse, joystick, aim mode
 js/game.js          orchestrator: waves, collisions, HUD, overlays
 docs/SPEC.md        module contract everything is built against
 docs/STANDARD.md    engineering standard every change must follow
