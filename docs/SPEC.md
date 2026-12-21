@@ -275,7 +275,8 @@ game.js.
   <span id="wave">,
   <div id="health-wrap"><div id="health-fill"></div><span id="health-label"></span></div>,
   <button id="ability-btn" aria-label="Use ability (E)"><span id="ability-cd"></span></button>,
-  <button id="btn-pause" aria-label="Pause (P)">, <button id="btn-mute" aria-label="Toggle sound">
+  <button id="btn-pause" aria-label="Pause (P)">, <button id="btn-mute"
+  aria-label="Toggle sound">Sound <span id="mute-state"></span></button>
 <div id="vignette">            // full-screen red flash element, hidden by default
 <div id="announce">            // centered wave announcement, hidden by default
 <section id="ov-menu" class="overlay">   // stacked h1 brand (RANDOMLY / GUNK),

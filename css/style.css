@@ -19,10 +19,14 @@ version. See the LICENSE file for details.
   --ink-500: #2c3a49;
   --text-hi: #e6edf3;
   --text-mid: #8fa1b0;
-  --text-low: #56697a;
+  --text-low: #7d90a0;     /* >=4.5:1 on ink-700 and ink-800 (ART.md §1) */
   --acid: #c8f542;        /* the single accent */
+  --acid-bright: #d6fa66; /* hover state of the accent */
   --acid-deep: #86a621;
   --danger: #ff5d5d;
+  --ink-950: #05070b;     /* deepest backdrop */
+  --scrim-announce: rgba(5, 7, 11, 0.92);
+  --scrim-overlay: rgba(4, 6, 9, 0.84);
   --mono: ui-monospace, "Cascadia Mono", "SF Mono", Menlo, Consolas, monospace;
   --hard-shadow: 0 3px 0 rgba(0, 0, 0, 0.45);
   color-scheme: dark;
@@ -82,7 +86,7 @@ button:disabled { opacity: 0.55; cursor: default; }
 }
 
 #btn-start:hover, #btn-resume:hover, #btn-restart:hover {
-  background: #d6fa66;
+  background: var(--acid-bright);
   border-color: var(--acid-deep);
   color: var(--ink-900);
 }
@@ -98,7 +102,7 @@ button:disabled { opacity: 0.55; cursor: default; }
   padding: 10px 12px;
 }
 
-#btn-mute::before { content: "Sound "; color: var(--text-low); }
+#mute-state { color: var(--text-hi); }
 
 /* ===== HUD ============================================================== */
 
@@ -145,16 +149,16 @@ button:disabled { opacity: 0.55; cursor: default; }
   position: relative; display: block;
   width: clamp(150px, 26vw, 220px);
   height: 18px;
-  background: #0a0f14;
+  background: var(--ink-900);
   border: 1px solid var(--ink-600);
   border-radius: 4px;
-  overflow: hidden;
 }
 
 #health-fill {
   width: 100%; /* JS sets this inline as a percentage */
   height: 100%;
   background: var(--acid);
+  border-radius: 3px 0 0 3px;
   transition: width 0.18s ease-out;
 }
 
@@ -168,21 +172,26 @@ button:disabled { opacity: 0.55; cursor: default; }
   to { opacity: 0.55; }
 }
 
-/* the 50% mark: one hit from death (Design.md's 100/50/0 rule) */
+/* the 50% mark: one hit from death (Design.md's 100/50/0 rule).
+   It pokes 4px above the bar so the centered readout plate never hides it. */
 #health-wrap::after {
   content: '';
-  position: absolute; left: 50%; top: -3px; bottom: -3px;
+  position: absolute; left: 50%; top: -4px; bottom: 0;
   width: 2px; margin-left: -1px;
   background: var(--ink-500);
 }
 
+/* readout on a mini-plate so it stays readable over fill AND track */
 #health-label {
-  position: absolute; inset: 0;
-  display: flex; align-items: center; justify-content: center;
+  position: absolute; left: 50%; top: 50%;
+  transform: translate(-50%, -50%);
+  padding: 1px 7px;
+  background: var(--ink-800);
+  border: 1px solid var(--ink-600);
+  border-radius: 3px;
   font-size: clamp(0.55rem, 1.5vw, 0.66rem); font-weight: 700;
-  letter-spacing: 0.08em;
+  letter-spacing: 0.08em; white-space: nowrap;
   color: var(--text-hi);
-  text-shadow: 0 1px 0 rgba(0, 0, 0, 0.9); /* hard, not a glow */
 }
 
 /* ability chip: label + bottom cooldown meter (JS drives --cd, 0..1) */
@@ -230,7 +239,7 @@ button:disabled { opacity: 0.55; cursor: default; }
   position: fixed; inset: 0; z-index: 40;
   margin: auto; width: fit-content; height: fit-content;
   padding: 10px 24px;
-  background: rgba(10, 14, 19, 0.92);
+  background: var(--scrim-announce);
   border: 1px solid var(--ink-500);
   border-left: 3px solid var(--acid);
   border-radius: 5px;
@@ -255,7 +264,7 @@ button:disabled { opacity: 0.55; cursor: default; }
   position: fixed; inset: 0; z-index: 50;
   display: flex; align-items: center; justify-content: center;
   padding: clamp(10px, 3vw, 28px);
-  background: rgba(4, 6, 9, 0.84);
+  background: var(--scrim-overlay);
   overflow-y: auto; overscroll-behavior: contain; /* scrolls if card overflows */
 }
 

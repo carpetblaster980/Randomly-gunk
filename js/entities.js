@@ -18,7 +18,7 @@ const Entities = (() => {
   const PERK_SPEED_MULT = 1.15, PERK_FIRERATE_MULT = 1.25, PERK_AGILE_MULT = 0.75;
   const BLINK_INTERVAL = 0.1, GHOST_ALPHA = 0.45, MUZZLE_GAP = 6, BARREL_WIDTH = 3;
   const BARREL_INSET = 0.3, SHIELD_RING_GAP = 4, SHIELD_RING_WIDTH = 2;
-  const SHIELD_RING_COLOR = '#4defff';  // cyan shield ring
+  const SHIELD_RING_COLOR = '#c8f542';  // acid accent: matches the ability chip (ART.md §2)
   // Flat layered shading (ART.md §3-4): no gradients on entities
   const VISOR_SCALE = 0.42, VISOR_GLINT = 0.09, BODY_LIGHT_ALPHA = 0.2;
   const BODY_SPEC_ALPHA = 0.75, BODY_OUTLINE_WIDTH = 2, THRUST_FLICKER_HZ = 30;
@@ -37,6 +37,13 @@ const Entities = (() => {
   const BULLET_LIFE = 2.2, BULLET_WORLD_MARGIN = 20;
   const BULLET_TAIL = 11, BULLET_TAIL_ALPHA = 0.35;   // motion streak, px
   const BULLET_CORE_R = 0.4, BULLET_CORE_ALPHA = 0.7; // light core dot
+  // Prebuilt rgba strings, placed after every alpha they use (STANDARD §6:
+  // no per-frame string building in draw paths)
+  const BODY_LIGHT_FILL = 'rgba(255,255,255,' + BODY_LIGHT_ALPHA + ')';
+  const BODY_SPEC_FILL = 'rgba(255,255,255,' + BODY_SPEC_ALPHA + ')';
+  const GUNK_LIGHT_FILL = 'rgba(255,255,255,' + GUNK_LIGHT_ALPHA + ')';
+  const GUNK_SPEC_FILL = 'rgba(255,255,255,' + GUNK_SPEC_ALPHA + ')';
+  const BULLET_CORE_FILL = 'rgba(255,255,255,' + BULLET_CORE_ALPHA + ')';
   // Gunks
   const GUNK_ENTRY_FIRE_MIN = 1, GUNK_ENTRY_FIRE_MAX = 2.5;  // s, staggered entry
   const GUNK_STEER_BAND = 30, GUNK_ORBIT_FLIP_RATE = 0.2;    // px, flips/s
@@ -71,14 +78,24 @@ const Entities = (() => {
   }
 
   /** Multiply a #rrggbb color by k (<1 darkens); unknown colors pass through.
+   *  Results are memoized — colors come from fixed palettes, so the cache
+   *  stays tiny and no strings are rebuilt per frame (STANDARD §6).
    *  @param {string} hex #rrggbb color @param {number} k multiplier */
+  const shadeCache = new Map();
+
   function shade(hex, k) {
     if (!/^#[0-9a-f]{6}$/i.test(hex)) return hex;
+    const key = hex + '|' + k;
+    const hit = shadeCache.get(key);
+    if (hit) return hit;
     const n = parseInt(hex.slice(1), 16);
     const r = Math.min(255, Math.round(((n >> 16) & 255) * k));
     const g = Math.min(255, Math.round(((n >> 8) & 255) * k));
     const b = Math.min(255, Math.round((n & 255) * k));
-    return 'rgb(' + r + ',' + g + ',' + b + ')';
+    const rgb = 'rgb(' + r + ',' + g + ',' + b + ')';
+    if (shadeCache.size >= 128) shadeCache.clear();  // hard bound
+    shadeCache.set(key, rgb);
+    return rgb;
   }
 
   /** Ease-out-back curve: 0 → 1 with a small overshoot (spawn pops). */
@@ -307,7 +324,7 @@ const Entities = (() => {
       ctx.save();
       traceShape(ctx, this.character.shape, x, y, rr);
       ctx.clip();
-      ctx.fillStyle = 'rgba(255,255,255,' + BODY_LIGHT_ALPHA + ')';
+      ctx.fillStyle = BODY_LIGHT_FILL;
       ctx.beginPath();
       ctx.arc(x - rr * 0.55, y - rr * 0.55, rr * 1.25, 0, TAU);
       ctx.fill();
@@ -317,7 +334,7 @@ const Entities = (() => {
       const vx = x + ax * rr * 0.28, vy = y + ay * rr * 0.28;
       fillCircle(ctx, vx, vy, rr * VISOR_SCALE, '#10161d');
       fillCircle(ctx, vx - rr * VISOR_GLINT, vy - rr * VISOR_GLINT,
-        rr * VISOR_GLINT * 0.7, 'rgba(255,255,255,' + BODY_SPEC_ALPHA + ')');
+        rr * VISOR_GLINT * 0.7, BODY_SPEC_FILL);
 
       // Barrel: capsule in the gun color over a darker under-stroke.
       ctx.lineCap = 'round';
@@ -511,12 +528,12 @@ const Entities = (() => {
       ctx.stroke();
       ctx.save();
       ctx.clip();  // light crescent, clipped to the blob silhouette
-      ctx.fillStyle = 'rgba(255,255,255,' + GUNK_LIGHT_ALPHA + ')';
+      ctx.fillStyle = GUNK_LIGHT_FILL;
       ctx.beginPath();
       ctx.arc(x - r * 0.55, y - r * 0.55, r * 1.15, 0, TAU);
       ctx.fill();
       ctx.restore();
-      ctx.fillStyle = 'rgba(255,255,255,' + GUNK_SPEC_ALPHA + ')';
+      ctx.fillStyle = GUNK_SPEC_FILL;
       ctx.beginPath();
       ctx.ellipse(x - r * 0.32, y - r * 0.4, r * 0.17, r * 0.1, -0.6, 0, TAU);
       ctx.fill();
@@ -591,7 +608,7 @@ const Entities = (() => {
       ctx.globalAlpha = prevAlpha;
       fillCircle(ctx, this.x, this.y, this.r, this.color);
       fillCircle(ctx, this.x - this.r * 0.25, this.y - this.r * 0.25,
-        this.r * BULLET_CORE_R, 'rgba(255,255,255,' + BULLET_CORE_ALPHA + ')');
+        this.r * BULLET_CORE_R, BULLET_CORE_FILL);
     }
   }
 

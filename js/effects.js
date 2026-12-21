@@ -31,7 +31,7 @@ const Effects = (() => {
 
   const TEXT_RISE = 30;          // px risen over the lifetime
   const TEXT_LIFE = 0.8;         // s
-  const TEXT_FONT = '700 14px ui-monospace, Menlo, Consolas, monospace';
+  const TEXT_FONT = '700 14px ui-monospace, "Cascadia Mono", "SF Mono", Menlo, Consolas, monospace';
 
   const SHAKE_DECAY = 20;        // px/s linear decay of shake magnitude
   const FLASH_MS = 120;          // ms the #vignette flash stays on
@@ -148,12 +148,16 @@ const Effects = (() => {
     }
   }
 
-  /** Sync the #btn-mute label and aria-pressed; DOM writes only on change. */
+  /** Sync the #mute-state label and #btn-mute aria-pressed; DOM writes only
+   *  on change. The "Sound" word itself lives in the markup (SPEC §7). */
   function updateMuteButton() {
+    const state = document.getElementById('mute-state');
+    if (state) {
+      const label = muted ? MUTE_LABEL_OFF : MUTE_LABEL_ON;
+      if (state.textContent !== label) state.textContent = label;
+    }
     const btn = document.getElementById('btn-mute');
     if (!btn) return;
-    const label = muted ? MUTE_LABEL_OFF : MUTE_LABEL_ON;
-    if (btn.textContent !== label) btn.textContent = label;
     const pressed = muted ? 'true' : 'false';
     if (btn.getAttribute('aria-pressed') !== pressed) {
       btn.setAttribute('aria-pressed', pressed);

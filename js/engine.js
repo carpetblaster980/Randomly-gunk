@@ -25,7 +25,7 @@ const Engine = (() => {
   const MAX_DT_SECONDS = 0.05;       // frame delta cap (tab-switch spikes)
   const MIN_DT_SECONDS = 0;          // floor guarding against clock jumps
   const MS_PER_SECOND = 1000;
-  const BG_COLOR = '#0b0e14';        // dark backdrop behind the world
+  const BG_COLOR = '#07090c';        // ink-900 ramp tone (docs/ART.md), matches body
   const DEFAULT_DPR = 1;            // fallback device pixel ratio
   const MIN_BACKING_PX = 1;          // smallest canvas backing-store size
   const PRIMARY_BUTTON = 0;          // left mouse / touch / pen contact
