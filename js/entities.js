@@ -19,11 +19,24 @@ const Entities = (() => {
   const BLINK_INTERVAL = 0.1, GHOST_ALPHA = 0.45, MUZZLE_GAP = 6, BARREL_WIDTH = 3;
   const BARREL_INSET = 0.3, SHIELD_RING_GAP = 4, SHIELD_RING_WIDTH = 2;
   const SHIELD_RING_COLOR = '#4defff';  // cyan shield ring
+  // Flat layered shading (ART.md §3-4): no gradients on entities
+  const VISOR_SCALE = 0.42, VISOR_GLINT = 0.09, BODY_LIGHT_ALPHA = 0.2;
+  const BODY_SPEC_ALPHA = 0.75, BODY_OUTLINE_WIDTH = 2, THRUST_FLICKER_HZ = 30;
+  // Gunk goo rendering (ART.md §4)
+  const GUNK_SPAWN_T = 0.3;              // spawn scale-in duration, s
+  const GUNK_BLOB_POINTS = 12;           // silhouette samples around the blob
+  const GUNK_BLOB_AMP1 = 0.06, GUNK_BLOB_W1 = 3;  // silhouette harmonics
+  const GUNK_BLOB_AMP2 = 0.04, GUNK_BLOB_W2 = 2;
+  const GUNK_PUPIL_SIZE = 0.45, GUNK_PUPIL_SHIFT = 0.35;  // of eye radius
+  const GUNK_PUPIL_COLOR = '#141a20';
+  const GUNK_BLINK_PERIOD = 3.7, GUNK_BLINK_T = 0.14;    // s
+  const GUNK_LIGHT_ALPHA = 0.22, GUNK_SPEC_ALPHA = 0.75;
   // Abilities
   const DASH_DISTANCE = 160, SHIELD_DURATION = 2.5, SLOWMO_DURATION = 3, GHOST_DURATION = 2;
   // Bullets
   const BULLET_LIFE = 2.2, BULLET_WORLD_MARGIN = 20;
-  const BULLET_GLOW_SCALE = 2.2, BULLET_GLOW_ALPHA = 0.35;
+  const BULLET_TAIL = 11, BULLET_TAIL_ALPHA = 0.35;   // motion streak, px
+  const BULLET_CORE_R = 0.4, BULLET_CORE_ALPHA = 0.7; // light core dot
   // Gunks
   const GUNK_ENTRY_FIRE_MIN = 1, GUNK_ENTRY_FIRE_MAX = 2.5;  // s, staggered entry
   const GUNK_STEER_BAND = 30, GUNK_ORBIT_FLIP_RATE = 0.2;    // px, flips/s
@@ -54,6 +67,34 @@ const Entities = (() => {
     ctx.fillStyle = color;
     ctx.beginPath();
     ctx.arc(x, y, r, 0, TAU);
+    ctx.fill();
+  }
+
+  /** Multiply a #rrggbb color by k (<1 darkens); unknown colors pass through.
+   *  @param {string} hex #rrggbb color @param {number} k multiplier */
+  function shade(hex, k) {
+    if (!/^#[0-9a-f]{6}$/i.test(hex)) return hex;
+    const n = parseInt(hex.slice(1), 16);
+    const r = Math.min(255, Math.round(((n >> 16) & 255) * k));
+    const g = Math.min(255, Math.round(((n >> 8) & 255) * k));
+    const b = Math.min(255, Math.round((n & 255) * k));
+    return 'rgb(' + r + ',' + g + ',' + b + ')';
+  }
+
+  /** Ease-out-back curve: 0 → 1 with a small overshoot (spawn pops). */
+  function easeOutBack(t) {
+    const c1 = 1.70158, c3 = c1 + 1, p = t - 1;
+    return 1 + c3 * p * p * p + c1 * p * p;
+  }
+
+  /** Fills the triangle (x1,y1)-(x2,y2)-(x3,y3) in `color`. */
+  function tri(ctx, x1, y1, x2, y2, x3, y3, color) {
+    ctx.fillStyle = color;
+    ctx.beginPath();
+    ctx.moveTo(x1, y1);
+    ctx.lineTo(x2, y2);
+    ctx.lineTo(x3, y3);
+    ctx.closePath();
     ctx.fill();
   }
 
@@ -129,6 +170,7 @@ const Entities = (() => {
       this.invuln = this.shieldT = this.ghostT = this.slowmoT = 0;
       this.repulsePulse = false;  // set once by 'repel'; Game consumes & resets
       this.lastAim = { x: 1, y: 0 }; this.animT = 0;  // aim + blink clock
+      this.lastMove = { x: 0, y: -1 }; this.moving = false;  // thruster state
       this._circle = { x: 0, y: 0, radius: this.radius };  // moveCircle scratch
     }
 
@@ -137,6 +179,9 @@ const Entities = (() => {
 
     /** True when the ability can be activated now. */
     get abilityReady() { return this.abilityCdRemaining <= 0; }
+
+    /** The perk-adjusted cooldown, for HUD progress meters. */
+    get abilityCdTotal() { return this.effectiveAbilityCd; }
 
     /** True while slowmo is active (Game maps this onto Engine.timeScale). */
     get slowmoActive() { return this.slowmoT > 0; }
@@ -153,7 +198,10 @@ const Entities = (() => {
     update(dt, env) {
       this.animT += dt;
       const mv = env.move, mlen = Math.hypot(mv.x, mv.y);
-      if (mlen >= EPSILON) {  // direction from mv, analog magnitude kept
+      this.moving = mlen >= EPSILON;
+      if (this.moving) {  // direction from mv, analog magnitude kept
+        this.lastMove.x = mv.x / mlen;
+        this.lastMove.y = mv.y / mlen;
         const step = this.speed * dt * Math.min(1, mlen);
         slidePos(this, (mv.x / mlen) * step, (mv.y / mlen) * step, env.obstacles);
       }
@@ -220,7 +268,9 @@ const Entities = (() => {
       return { blocked: false, health: this.health };
     }
 
-    /** Draws body shape, gun barrel, shield ring, ghost alpha, blink.
+    /** Draws the ship (ART.md §4): flat body with layered shading, aim
+     * visor, barrel capsule, thruster flame while moving, shield ring, ghost
+     * outline and i-frame blink.
      * @param {CanvasRenderingContext2D} ctx */
     draw(ctx) {
       if (this.invuln > 0 && Math.floor(this.animT / BLINK_INTERVAL) % 2 === 1) {
@@ -228,23 +278,81 @@ const Entities = (() => {
       }
       const prevAlpha = ctx.globalAlpha;
       if (this.ghostT > 0) ctx.globalAlpha = prevAlpha * GHOST_ALPHA;
-      traceShape(ctx, this.character.shape, this.pos.x, this.pos.y, this.radius);
-      ctx.fillStyle = this.character.color;
+      const { x, y } = this.pos, ax = this.lastAim.x, ay = this.lastAim.y;
+      const rr = this.radius, c = this.character.color;
+
+      // Thruster: two flat flame triangles behind the movement direction.
+      if (this.moving) {
+        const fx = -this.lastMove.x, fy = -this.lastMove.y;   // backwards
+        const px = -fy, py = fx;                              // perpendicular
+        const flick = 0.7 + Math.sin(this.animT * THRUST_FLICKER_HZ) * 0.3;
+        const bx = x + fx * (rr + 2), by = y + fy * (rr + 2);
+        tri(ctx, bx + px * rr * 0.4, by + py * rr * 0.4,
+          bx - px * rr * 0.4, by - py * rr * 0.4,
+          bx + fx * rr * (1.0 + 0.6 * flick), by + fy * rr * (1.0 + 0.6 * flick),
+          '#ff8a3d');
+        tri(ctx, bx + px * rr * 0.22, by + py * rr * 0.22,
+          bx - px * rr * 0.22, by - py * rr * 0.22,
+          bx + fx * rr * (0.7 + 0.4 * flick), by + fy * rr * (0.7 + 0.4 * flick),
+          '#ffd23e');
+      }
+
+      // Body: flat fill + dark outline + clipped light crescent + glint.
+      traceShape(ctx, this.character.shape, x, y, rr);
+      ctx.fillStyle = c;
       ctx.fill();
-      const { x, y } = this.pos, ax = this.lastAim.x, ay = this.lastAim.y, rr = this.radius;
+      ctx.lineWidth = BODY_OUTLINE_WIDTH;
+      ctx.strokeStyle = shade(c, 0.55);
+      ctx.stroke();
+      ctx.save();
+      traceShape(ctx, this.character.shape, x, y, rr);
+      ctx.clip();
+      ctx.fillStyle = 'rgba(255,255,255,' + BODY_LIGHT_ALPHA + ')';
+      ctx.beginPath();
+      ctx.arc(x - rr * 0.55, y - rr * 0.55, rr * 1.25, 0, TAU);
+      ctx.fill();
+      ctx.restore();
+
+      // Visor: dark dome aimed at the cursor, with a light glint.
+      const vx = x + ax * rr * 0.28, vy = y + ay * rr * 0.28;
+      fillCircle(ctx, vx, vy, rr * VISOR_SCALE, '#10161d');
+      fillCircle(ctx, vx - rr * VISOR_GLINT, vy - rr * VISOR_GLINT,
+        rr * VISOR_GLINT * 0.7, 'rgba(255,255,255,' + BODY_SPEC_ALPHA + ')');
+
+      // Barrel: capsule in the gun color over a darker under-stroke.
+      ctx.lineCap = 'round';
+      ctx.strokeStyle = shade(this.gun.color, 0.55);
+      ctx.lineWidth = BARREL_WIDTH + 2;
+      ctx.beginPath();
+      ctx.moveTo(x + ax * rr * BARREL_INSET, y + ay * rr * BARREL_INSET);
+      ctx.lineTo(x + ax * (rr + MUZZLE_GAP), y + ay * (rr + MUZZLE_GAP));
+      ctx.stroke();
       ctx.strokeStyle = this.gun.color;
       ctx.lineWidth = BARREL_WIDTH;
       ctx.beginPath();
       ctx.moveTo(x + ax * rr * BARREL_INSET, y + ay * rr * BARREL_INSET);
       ctx.lineTo(x + ax * (rr + MUZZLE_GAP), y + ay * (rr + MUZZLE_GAP));
       ctx.stroke();
+      ctx.lineCap = 'butt';
+
       ctx.globalAlpha = prevAlpha;
       if (this.shieldT > 0) {
         ctx.strokeStyle = SHIELD_RING_COLOR;
         ctx.lineWidth = SHIELD_RING_WIDTH;
+        ctx.globalAlpha = 0.7 + Math.sin(this.animT * 10) * 0.2;  // gentle pulse
         ctx.beginPath();
         ctx.arc(x, y, rr + SHIELD_RING_GAP, 0, TAU);
         ctx.stroke();
+        ctx.globalAlpha = prevAlpha;
+      }
+      if (this.ghostT > 0) {
+        ctx.setLineDash([4, 4]);
+        ctx.strokeStyle = '#9fb0bb';
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.arc(x, y, rr + 3, 0, TAU);
+        ctx.stroke();
+        ctx.setLineDash([]);
       }
     }
   }
@@ -266,7 +374,7 @@ const Entities = (() => {
       this.fireCd = rng.range(GUNK_ENTRY_FIRE_MIN, GUNK_ENTRY_FIRE_MAX);
       this.orbitDir = rng.chance(GUNK_ORBIT_DIR_CHANCE) ? 1 : -1;
       this.wobblePhase = rng.range(0, TAU);
-      this.hitFlashT = 0; this.burstQueue = [];  // flash timer + burst3 queue
+      this.hitFlashT = 0; this.spawnT = 0; this.burstQueue = [];  // timers
       this.lastPlayerDir = { x: 1, y: 0 }; this.animT = 0;  // eye dir + clock
       this._circle = { x: 0, y: 0, radius: this.radius };  // moveCircle scratch
     }
@@ -278,6 +386,7 @@ const Entities = (() => {
      */
     update(dt, env) {
       this.animT += dt;
+      this.spawnT += dt;
       this._steer(dt, env);
       this._fire(dt, env);
       this.hitFlashT = Math.max(0, this.hitFlashT - dt);
@@ -368,20 +477,74 @@ const Entities = (() => {
       return this.hp <= 0;
     }
 
-    /** Draws a wobbling blob with player-watching eyes and a hit flash.
+    /** Draws a gooey specimen (ART.md §4): wobbling two-harmonic blob with a
+     * dark outline, light crescent, glint, hanging drips, player-tracking
+     * pupils, an occasional blink, a spawn pop and a hit flash.
      * @param {CanvasRenderingContext2D} ctx */
     draw(ctx) {
+      const pop = this.spawnT < GUNK_SPAWN_T
+        ? Math.max(0, easeOutBack(this.spawnT / GUNK_SPAWN_T)) : 1;
       const wobble = Math.sin(this.animT * GUNK_WOBBLE_K + this.wobblePhase);
-      const r = Math.max(GUNK_WOBBLE_MIN_R, this.radius + wobble * GUNK_WOBBLE_AMP);
-      fillCircle(ctx, this.pos.x, this.pos.y, r, this.type.color);
-      const fx = this.lastPlayerDir.x, fy = this.lastPlayerDir.y, px = -fy, py = fx;
+      const r = Math.max(GUNK_WOBBLE_MIN_R, this.radius + wobble * GUNK_WOBBLE_AMP) * pop;
+      const x = this.pos.x, y = this.pos.y, c = this.type.color;
+
+      // Drips: two dark beads hanging under the body, slowly bobbing.
+      const dripBob = Math.sin(this.animT * 2 + this.wobblePhase) * 1.5;
+      fillCircle(ctx, x - r * 0.45, y + r * 0.78 + dripBob, r * 0.18, shade(c, 0.8));
+      fillCircle(ctx, x + r * 0.34, y + r * 0.72 - dripBob * 0.7, r * 0.13, shade(c, 0.8));
+
+      // Body: closed two-harmonic silhouette, then flat layered shading. The
+      // path stays current across fill/stroke, so clip() reuses it directly.
+      ctx.beginPath();
+      for (let i = 0; i <= GUNK_BLOB_POINTS; i++) {
+        const a = (i / GUNK_BLOB_POINTS) * TAU;
+        const rr = r * (1 + GUNK_BLOB_AMP1 * Math.sin(a * 3 + this.animT * GUNK_BLOB_W1 + this.wobblePhase)
+          + GUNK_BLOB_AMP2 * Math.sin(a * 5 - this.animT * GUNK_BLOB_W2));
+        const bx = x + Math.cos(a) * rr, by = y + Math.sin(a) * rr;
+        if (i === 0) ctx.moveTo(bx, by); else ctx.lineTo(bx, by);
+      }
+      ctx.closePath();
+      ctx.fillStyle = c;
+      ctx.fill();
+      ctx.lineWidth = BODY_OUTLINE_WIDTH;
+      ctx.strokeStyle = shade(c, 0.55);
+      ctx.stroke();
+      ctx.save();
+      ctx.clip();  // light crescent, clipped to the blob silhouette
+      ctx.fillStyle = 'rgba(255,255,255,' + GUNK_LIGHT_ALPHA + ')';
+      ctx.beginPath();
+      ctx.arc(x - r * 0.55, y - r * 0.55, r * 1.15, 0, TAU);
+      ctx.fill();
+      ctx.restore();
+      ctx.fillStyle = 'rgba(255,255,255,' + GUNK_SPEC_ALPHA + ')';
+      ctx.beginPath();
+      ctx.ellipse(x - r * 0.32, y - r * 0.4, r * 0.17, r * 0.1, -0.6, 0, TAU);
+      ctx.fill();
+
+      // Eyes: sclera + pupils tracking the player; a periodic blink.
+      const fx = this.lastPlayerDir.x, fy = this.lastPlayerDir.y;
+      const px = -fy, py = fx;
       const eyeR = this.radius * GUNK_EYE_SIZE;
       const fwd = GUNK_EYE_FORWARD * this.radius, side = GUNK_EYE_SIDE * this.radius;
+      const blinking = ((this.animT + this.wobblePhase) % GUNK_BLINK_PERIOD) < GUNK_BLINK_T;
       for (let s = -1; s <= 1; s += 2) {
-        fillCircle(ctx, this.pos.x + fx * fwd + px * side * s,
-          this.pos.y + fy * fwd + py * side * s, eyeR, GUNK_EYE_COLOR);
+        const ex = x + fx * fwd + px * side * s;
+        const ey = y + fy * fwd + py * side * s;
+        if (blinking) {
+          ctx.strokeStyle = GUNK_EYE_COLOR;
+          ctx.lineWidth = 2;
+          ctx.beginPath();
+          ctx.moveTo(ex - eyeR, ey);
+          ctx.lineTo(ex + eyeR, ey);
+          ctx.stroke();
+        } else {
+          fillCircle(ctx, ex, ey, eyeR, GUNK_EYE_COLOR);
+          fillCircle(ctx, ex + fx * eyeR * GUNK_PUPIL_SHIFT, ey + fy * eyeR * GUNK_PUPIL_SHIFT,
+            eyeR * GUNK_PUPIL_SIZE, GUNK_PUPIL_COLOR);
+        }
       }
-      if (this.hitFlashT > 0) fillCircle(ctx, this.pos.x, this.pos.y, r, GUNK_FLASH_COLOR);
+
+      if (this.hitFlashT > 0) fillCircle(ctx, x, y, r, GUNK_FLASH_COLOR);
     }
   }
 
@@ -410,14 +573,25 @@ const Entities = (() => {
       return this.x > -m && this.x < Engine.W + m && this.y > -m && this.y < Engine.H + m;
     }
 
-    /** Draws a translucent outer glow around a bright core circle.
+    /** Draws a flat pellet with a short motion tail and a light core dot.
      * @param {CanvasRenderingContext2D} ctx */
     draw(ctx) {
+      const vlen = Math.hypot(this.vx, this.vy) || 1;
+      const nx = this.vx / vlen, ny = this.vy / vlen;
       const prevAlpha = ctx.globalAlpha;
-      ctx.globalAlpha = prevAlpha * BULLET_GLOW_ALPHA;
-      fillCircle(ctx, this.x, this.y, this.r * BULLET_GLOW_SCALE, this.color);
+      ctx.globalAlpha = prevAlpha * BULLET_TAIL_ALPHA;
+      ctx.strokeStyle = this.color;
+      ctx.lineWidth = this.r * 0.9;
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      ctx.moveTo(this.x - nx * BULLET_TAIL, this.y - ny * BULLET_TAIL);
+      ctx.lineTo(this.x, this.y);
+      ctx.stroke();
+      ctx.lineCap = 'butt';
       ctx.globalAlpha = prevAlpha;
       fillCircle(ctx, this.x, this.y, this.r, this.color);
+      fillCircle(ctx, this.x - this.r * 0.25, this.y - this.r * 0.25,
+        this.r * BULLET_CORE_R, 'rgba(255,255,255,' + BULLET_CORE_ALPHA + ')');
     }
   }
 

@@ -3,7 +3,7 @@
 This spec is the **coordination contract** for all modules. It implements the game
 described in `Design.md`. Every module MUST implement exactly the API below —
 other modules call these signatures, so they may not change without updating this
-document.
+document. The visual style is governed by `docs/ART.md`.
 
 > Design.md (source of truth, quoted):
 > "A shooting game, which the weapons and the maps are completely random with
@@ -168,7 +168,8 @@ class Entities.Player:
   pos {x,y}; radius; speed; health; maxHealth; get died() -> bool
   invuln               // seconds of invulnerability remaining (after a hit)
   get abilityReady() -> bool ; abilityCdRemaining // for HUD
-  get slowmoActive() -> bool
+  get abilityCdTotal() -> number  // perk-adjusted cooldown, for HUD meters
+  get slowmoActive() -> bool ; get ghostActive() -> bool
   repulsePulse         // set true once when 'repel' fires; Game consumes & resets
   update(dt, env)
     // env = { move:{x,y} /*-1..1*/, aim:{x,y}, firing:bool, useAbility:bool,
@@ -181,8 +182,10 @@ class Entities.Player:
   hit(dmg /*always called with 50*/) -> { blocked: bool, health: number }
     // blocked (invulnerable: invuln>0, shield active, or ghost active) or not;
     // on a real hit: health -= 50, invuln = 1.2
-  draw(ctx)           // shape/color per character; aims toward last aim; blinks
-                      // while invuln; shield ring / ghost transparency while active
+  draw(ctx)           // flat layered ship (ART.md §4): rolled body shape with
+                      // dark outline + light crescent, aim visor, barrel
+                      // capsule, thruster flame while moving; shield ring,
+                      // ghost outline, i-frame blink
 
 class Entities.Gunk:
   constructor(type, x, y, statMult /*wave multiplier*/, rng /*run Rng for
@@ -197,12 +200,14 @@ class Entities.Gunk:
     //     ring8: 8 bullets all directions (slow bullets, 0.6× speed)
     //   enemy bullets are Entities.Bullet(fromPlayer:false, dmg 50)
   hit(dmg) -> bool  // true if died
-  draw(ctx)         // wobbly blob with eyes; white flash briefly after a hit
+  draw(ctx)         // gooey specimen (ART.md §4): wobbling two-harmonic blob,
+                    // dark outline, light crescent + glint, hanging drips,
+                    // player-tracking pupils, periodic blink, spawn pop, hit flash
 
 class Entities.Bullet:
   constructor({x,y,vx,vy,r,dmg,color,fromPlayer,life=2.2})
   update(dt) -> bool // false when life expired or outside world bounds
-  draw(ctx)          // glowing circle
+  draw(ctx)          // flat pellet with a motion tail and a light core dot
 ```
 
 ### 6.4 `Effects` (js/effects.js)
@@ -211,6 +216,9 @@ class Entities.Bullet:
 Effects.init()                  // safe to call before audio unlock; subscribes to
                                 // Engine 'first-interaction' to create AudioContext
 Effects.update(dt); Effects.draw(ctx)   // called by Game AFTER world drawing
+Effects.drawFloor(ctx)           // floor layer, called BEFORE entities:
+                                 // fading splat decals (ART.md §5)
+Effects.splat(x, y, color)       // spawn one pooled floor splat
 Effects.burst(x, y, color, n)   // particle explosion
 Effects.ring(x, y, color)       // expanding ring
 Effects.floatText(x, y, text, color)
@@ -240,9 +248,11 @@ Controls.drawJoystick(ctx)               // on-touch joystick indicator
 
 ```
 World.build(map)     // render a run's map ONCE into an offscreen 960x600
-                    // canvas (bg fill, floor pattern, obstacle walls)
+                    // canvas: bg fill, floor pattern, extruded walls,
+                    // containment frame, edge vignette (ART.md §4)
 World.draw(ctx)     // blit the cached map; cheap no-op before the first build
-World.drawMenu(ctx) // blit the cached map dimmed behind the menu
+World.drawMenu(ctx, t) // blit the cached map dimmed behind the menu + slow
+                    // drifting ambience blobs; t = seconds in the menu
 ```
 
 ### 6.7 `Game` (js/game.js — written by the lead, not by coder agents)
@@ -253,16 +263,26 @@ ability button, pause/mute buttons, game-over summary.
 
 ## 7. DOM contract (index.html must contain exactly these ids)
 
+Labels live in the markup (small-caps `.stat-label` spans); JS writes ONLY
+values into the value spans (ART.md §1). The ability button carries a
+`--cd` custom property (0..1 cooldown fraction) and a `ready` class set by
+game.js.
+
 ```
 <canvas id="game-canvas">
-<div id="hud"> … <span id="score">, <span id="best">, <span id="wave">,
+<div id="hud"> …
+  <span id="score">, <span id="best"> (chip #best-chip, hidden while 0),
+  <span id="wave">,
   <div id="health-wrap"><div id="health-fill"></div><span id="health-label"></span></div>,
   <button id="ability-btn" aria-label="Use ability (E)"><span id="ability-cd"></span></button>,
   <button id="btn-pause" aria-label="Pause (P)">, <button id="btn-mute" aria-label="Toggle sound">
 <div id="vignette">            // full-screen red flash element, hidden by default
 <div id="announce">            // centered wave announcement, hidden by default
-<section id="ov-menu" class="overlay">   // h1 title, run preview: #run-char, #run-gun,
-  #run-ability (each shows name + desc), #btn-start, #btn-reroll, controls help
+<section id="ov-menu" class="overlay">   // stacked h1 brand (RANDOMLY / GUNK),
+  // run preview specimen tags: #slot-char/#slot-gun/#slot-ability containers
+  // (--swatch custom property) holding #run-char + #run-char-desc, #run-gun +
+  // #run-gun-desc, #run-ability + #run-ability-desc; seed chip #run-seed;
+  // #btn-start, #btn-reroll, controls help
 <section id="ov-pause" class="overlay hidden">  // #btn-resume, #btn-restart-p, #btn-menu-p
 <section id="ov-over"  class="overlay hidden">  // #final-score, #final-best, #final-waves,
                                                  // #over-summary, #btn-restart
@@ -291,4 +311,5 @@ ability button, pause/mute buttons, game-over summary.
 2. Zero console errors on load, during play, and on the full cycle
    menu → play → pause → game over → restart.
 3. Module uses only the APIs listed in this spec from other modules.
-4. Follows `docs/STANDARD.md` (engineering standard).
+4. Follows `docs/STANDARD.md` (engineering standard) and `docs/ART.md`
+   (art direction) for anything visual.

@@ -25,7 +25,7 @@ No install, no build step:
 |---|---|
 | Move | <kbd>WASD</kbd> / <kbd>arrows</kbd> |
 | Aim / fire | mouse + hold left button, or hold <kbd>Space</kbd> |
-| Ability | <kbd>E</kbd> or the round HUD button |
+| Ability | <kbd>E</kbd> or the square HUD chip |
 | Pause | <kbd>P</kbd> / <kbd>Esc</kbd> (auto-pauses when the tab loses focus) |
 | Touch | drag anywhere to move — aim and fire are automatic |
 
@@ -56,16 +56,17 @@ next roll. Reroll in the menu if you dislike it.
 
 ```
 index.html          DOM shell: canvas, HUD, overlays
-css/style.css       responsive neon-arcade styling
+css/style.css       lab-chrome theme: ink + one acid accent, mono type
 js/engine.js        loop, states, letterboxed canvas view, input, events
 js/randomizer.js    seeded RNG + all random content generators
 js/entities.js      player, gunks, bullets, sliding movement
-js/effects.js       particles, rings, floating text, shake, WebAudio sfx
-js/world.js         map rendering, cached per run
-js/controls.js       input: keyboard, mouse, joystick, aim mode
+js/effects.js       particles, rings, splats, floating text, shake, sfx
+js/world.js         map rendering (extruded walls, vignette), cached per run
+js/controls.js      input: keyboard, mouse, joystick, aim mode
 js/game.js          orchestrator: waves, collisions, HUD, overlays
 docs/SPEC.md        module contract everything is built against
 docs/STANDARD.md    engineering standard every change must follow
+docs/ART.md         art direction every visual change must follow
 ```
 
 No frameworks, no libraries, no network requests — just open `index.html`.
@@ -79,7 +80,11 @@ No frameworks, no libraries, no network requests — just open `index.html`.
 - Keep tuning values in one place: the constants at the top of each module
   mirror `docs/SPEC.md` §8.
 - The game was built by a five-coder/five-reviewer agent pipeline following
-  the spec and standard above.
+  the spec and standard above, then given one cohesive art pass
+  (`docs/ART.md`): gooey blob enemies with drips and tracking eyes, a visor
+  ship with a thruster flame, extruded walls with a containment frame, splat
+  decals where gunks die, and a lab-instrument UI that stays out of the way of
+  the random candy-colored content.
 
 ## License
 

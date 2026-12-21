@@ -52,6 +52,8 @@ reject code that violates it.
 - Responsive: works at 375 px wide (portrait phone) up to desktop; HUD text
   uses relative/clamped sizes; nothing overlaps or clips at small sizes.
 - Information is never conveyed by color alone (health bar has numbers).
+- All visual changes follow `docs/ART.md` — the art direction: ink chrome with
+  a single accent, mono typography, flat layered shading, no glow.
 
 ## 8. Randomness (project-specific)
 - ALL gameplay randomness flows through `Randomizer.Rng` seeded per run.

@@ -14,6 +14,10 @@ const Effects = (() => {
   const POOL_SIZE = 256;       // preallocated particle slots
   const RING_POOL_SIZE = 16;   // max simultaneous expanding rings
   const TEXT_POOL_SIZE = 16;   // max simultaneous floating texts
+  const SPLAT_POOL_SIZE = 24;  // max simultaneous floor splat decals
+  const SPLAT_LIFE = 4.5;      // s a splat stays on the floor
+  const SPLAT_ALPHA = 0.3;     // starting splat opacity (flat fill, ART.md)
+  const SPLAT_BLOBS = 5;       // overlapping blobs per splat
   const TAU = Math.PI * 2;     // full circle in radians
 
   const PARTICLE_SPEED_MIN = 40, PARTICLE_SPEED_MAX = 240;  // px/s initial speed
@@ -27,14 +31,14 @@ const Effects = (() => {
 
   const TEXT_RISE = 30;          // px risen over the lifetime
   const TEXT_LIFE = 0.8;         // s
-  const TEXT_FONT = 'bold 14px sans-serif';
+  const TEXT_FONT = '700 14px ui-monospace, Menlo, Consolas, monospace';
 
   const SHAKE_DECAY = 20;        // px/s linear decay of shake magnitude
   const FLASH_MS = 120;          // ms the #vignette flash stays on
 
   const MUTE_KEY = 'randomly-gunk-muted';
-  const MUTE_LABEL_ON = '🔊';   // visible label while unmuted
-  const MUTE_LABEL_OFF = '🔇';  // visible label while muted
+  const MUTE_LABEL_ON = 'On';    // visible label while unmuted
+  const MUTE_LABEL_OFF = 'Off';  // visible label while muted
 
   const MAX_GAIN = 0.2;  // ceiling for any synth voice (spec)
   const ATTACK = 0.005;  // s envelope attack
@@ -60,6 +64,8 @@ const Effects = (() => {
   const freeRings = [];      // free-slot index list for rings
   const texts = [];          // pooled floating-text slots
   const freeTexts = [];      // free-slot index list for texts
+  const splats = [];         // pooled floor-splat slots
+  const freeSplats = [];     // free-slot index list for splats
 
   let poolsReady = false;
   let inited = false;
@@ -92,6 +98,12 @@ const Effects = (() => {
     for (let i = 0; i < TEXT_POOL_SIZE; i++) {
       texts.push({ x: 0, y: 0, text: '', color: '#fff', t: 0, active: false });
       freeTexts.push(i);
+    }
+    for (let i = 0; i < SPLAT_POOL_SIZE; i++) {
+      const blobs = [];
+      for (let j = 0; j < SPLAT_BLOBS; j++) blobs.push({ ox: 0, oy: 0, r: 4 });
+      splats.push({ x: 0, y: 0, color: '#fff', t: 0, active: false, blobs });
+      freeSplats.push(i);
     }
   }
 
@@ -200,6 +212,15 @@ const Effects = (() => {
         freeTexts.push(i);
       }
     }
+    for (let i = 0; i < splats.length; i++) {
+      const s = splats[i];
+      if (!s.active) continue;
+      s.t += dt;
+      if (s.t >= SPLAT_LIFE) {
+        s.active = false;
+        freeSplats.push(i);
+      }
+    }
     if (shakeMag > 0) shakeMag = Math.max(0, shakeMag - SHAKE_DECAY * dt);
   }
 
@@ -242,6 +263,47 @@ const Effects = (() => {
       }
     }
     ctx.restore();
+  }
+
+  /** Draw the FLOOR layer (Game calls it BEFORE entities): splat decals —
+   *  flat, fading puddles where gunks died (ART.md §5).
+   *  @param {CanvasRenderingContext2D} ctx canvas 2d context (world coords) */
+  function drawFloor(ctx) {
+    ctx.save();
+    for (let i = 0; i < splats.length; i++) {
+      const s = splats[i];
+      if (!s.active) continue;
+      const k = s.t / SPLAT_LIFE;  // 0..1 progress
+      ctx.globalAlpha = SPLAT_ALPHA * Math.pow(1 - k, 1.5);
+      ctx.fillStyle = s.color;
+      for (const b of s.blobs) {
+        ctx.beginPath();
+        ctx.arc(s.x + b.ox, s.y + b.oy, b.r, 0, TAU);
+        ctx.fill();
+      }
+    }
+    ctx.restore();
+  }
+
+  /** Spawn one pooled floor splat at (x, y): a puddle of SPLAT_BLOBS flat
+   *  circles (cosmetic rng offsets, STANDARD §8) fading out over ~4.5 s.
+   *  @param {number} x world x @param {number} y world y
+   *  @param {string} color CSS color */
+  function splat(x, y, color) {
+    ensurePools();
+    const idx = freeSplats.pop();
+    if (idx === undefined) return; // pool exhausted: oldest splat keeps fading
+    const s = splats[idx];
+    s.x = x;
+    s.y = y;
+    s.color = color;
+    s.t = 0;
+    s.active = true;
+    for (const b of s.blobs) {
+      b.ox = (Math.random() * 2 - 1) * 14;
+      b.oy = (Math.random() * 2 - 1) * 10;
+      b.r = 3 + Math.random() * 7;
+    }
   }
 
   /** Spawn n pooled particles at (x, y) in random directions with random
@@ -362,6 +424,8 @@ const Effects = (() => {
     init,
     update,
     draw,
+    drawFloor,
+    splat,
     burst,
     ring,
     floatText,

@@ -31,17 +31,19 @@ const Game = (() => {
   const SHAKE_PLAYER_HIT = 8;       // screen shake magnitudes, px
   const SHAKE_REPEL = 6;
   const SHAKE_GAMEOVER = 10;
+  const UI_ACCENT = '#c8f542';      // ART.md chrome accent (ability swatch)
   const KNOCK_STEP = 20;            // px: knockback sub-steps can't tunnel walls
   const BEST_KEY = 'randomly-gunk-best';
   const ABILITY_SHORT = {
     dash: 'DASH', shield: 'SHIELD', slowmo: 'SLOW', ghost: 'GHOST', repel: 'REPEL',
   };
   const DOM_IDS = [
-    'score', 'best', 'wave', 'health-wrap', 'health-fill', 'health-label',
-    'ability-btn', 'ability-cd', 'btn-pause', 'btn-mute', 'announce',
-    'ov-menu', 'ov-pause', 'ov-over', 'run-char', 'run-gun', 'run-ability',
-    'btn-start', 'btn-reroll', 'btn-resume', 'btn-restart-p', 'btn-menu-p',
-    'btn-restart',
+    'score', 'best', 'best-chip', 'wave', 'health-wrap', 'health-fill',
+    'health-label', 'ability-btn', 'ability-cd', 'btn-pause', 'btn-mute',
+    'announce', 'ov-menu', 'ov-pause', 'ov-over', 'run-char', 'run-char-desc',
+    'run-gun', 'run-gun-desc', 'run-ability', 'run-ability-desc', 'run-seed',
+    'slot-char', 'slot-gun', 'slot-ability', 'btn-start', 'btn-reroll',
+    'btn-resume', 'btn-restart-p', 'btn-menu-p', 'btn-restart',
     'final-score', 'final-best', 'final-waves', 'over-summary',
   ];
   const OVERLAYS = ['ov-menu', 'ov-pause', 'ov-over'];
@@ -61,6 +63,7 @@ const Game = (() => {
   let best = 0;
   let time = 0;            // world clock, s
   let useAbility = false;  // one-frame ability request (E key / HUD button)
+  let menuClock = 0;       // seconds in the menu, drives the ambience drift
   const dom = {};          // cached elements, keyed by DOM id
   const hud = {};          // last written HUD values (DOM writes only on change)
 
@@ -146,11 +149,17 @@ const Game = (() => {
     dom[key].textContent = text;
   }
 
-  /** Refresh score/best/wave/health/ability HUD from live state. */
+  /** Refresh score/best/wave/health/ability HUD from live state. Values are
+   *  numbers only — labels live in the markup (SPEC §7, ART.md §1). */
   function updateHud() {
-    setHud('score', 'Score ' + score);
-    setHud('best', best > 0 ? 'Best ' + best : '');
-    setHud('wave', wave > 0 ? 'Wave ' + wave : '');
+    setHud('score', String(score));
+    setHud('best', best > 0 ? String(best) : '');
+    const bestVisible = best > 0;
+    if (hud.bestVisible !== bestVisible) {
+      hud.bestVisible = bestVisible;
+      dom['best-chip'].classList.toggle('hidden', !bestVisible);
+    }
+    setHud('wave', wave > 0 ? String(wave) : '–');
     if (player) {
       const h = Math.max(0, player.health);
       const m = player.maxHealth;
@@ -168,14 +177,28 @@ const Game = (() => {
     }
     const ability = run ? run.ability : previewRun ? previewRun.ability : null;
     let label = '';
+    let cdFrac = 0;
+    let ready = true;
     if (ability) {
-      label = player && !player.abilityReady
-        ? player.abilityCdRemaining.toFixed(1) + 's'
-        : (ABILITY_SHORT[ability.id] || 'READY');
+      if (player && !player.abilityReady) {
+        ready = false;
+        label = player.abilityCdRemaining.toFixed(1) + 's';
+        cdFrac = Math.min(1, player.abilityCdRemaining / player.abilityCdTotal);
+      } else {
+        label = ABILITY_SHORT[ability.id] || 'READY';
+      }
     }
     if (hud.ability !== label) {
       hud.ability = label;
       dom['ability-cd'].textContent = label;
+    }
+    if (hud.abilityReady !== ready) {
+      hud.abilityReady = ready;
+      dom['ability-btn'].classList.toggle('ready', ready);
+    }
+    if (hud.cdPct !== cdFrac) {
+      hud.cdPct = cdFrac;
+      dom['ability-btn'].style.setProperty('--cd', String(cdFrac));
     }
   }
 
@@ -342,6 +365,7 @@ const Game = (() => {
             const pts = g.type.points * wave;
             score += pts;
             Effects.burst(g.pos.x, g.pos.y, g.type.color, 14);
+            Effects.splat(g.pos.x, g.pos.y, g.type.color);
             Effects.ring(g.pos.x, g.pos.y, g.type.color);
             Effects.floatText(g.pos.x, g.pos.y, '+' + pts, g.type.color);
             Effects.sfx.enemyDie();
@@ -434,6 +458,7 @@ const Game = (() => {
     if (!run) return;
     Effects.applyShake(ctx);
     World.draw(ctx);
+    Effects.drawFloor(ctx);  // splat decals sit on the floor, under entities
     Controls.drawJoystick(ctx);
     for (const g of gunks) g.draw(ctx);
     for (const b of enemyBullets) b.draw(ctx);
@@ -443,22 +468,31 @@ const Game = (() => {
     Effects.draw(ctx);
   }
 
-  /** Menu backdrop: the upcoming run's map, dimmed. */
+  /** Menu backdrop: the upcoming run's map, dimmed, with drifting ambience. */
   function drawMenuBackground(ctx) {
-    World.drawMenu(ctx);
+    World.drawMenu(ctx, menuClock);
   }
 
   /* ---- Run lifecycle ---- */
-  /** Roll the menu preview loadout and fill the preview card + seed. */
+  /** Roll the menu preview loadout and fill the specimen tags + seed chip. */
   function makePreview() {
     previewRun = Randomizer.run();
-    dom['run-char'].textContent = previewRun.character.name + ' — '
-      + previewRun.character.perk.label + ': ' + previewRun.character.perk.desc;
-    dom['run-gun'].textContent = previewRun.gun.name + ' — ' + previewRun.gun.desc;
-    dom['run-ability'].textContent = previewRun.ability.name + ' — '
-      + previewRun.ability.desc + ' · seed ' + previewRun.seed;
+    const p = previewRun;
+    dom['run-char'].textContent = p.character.name;
+    dom['run-char-desc'].textContent = 'Perk — ' + p.character.perk.label
+      + ': ' + p.character.perk.desc;
+    dom['run-gun'].textContent = p.gun.name;
+    dom['run-gun-desc'].textContent = p.gun.desc;
+    dom['run-ability'].textContent = p.ability.name;
+    dom['run-ability-desc'].textContent = p.ability.desc
+      + ' Cooldown ' + p.ability.cooldown + ' s.';
+    dom['run-seed'].textContent = p.seed;
+    // specimen-tag swatches (ART.md §6): the rolled colors enter the chrome
+    dom['slot-char'].style.setProperty('--swatch', p.character.color);
+    dom['slot-gun'].style.setProperty('--swatch', p.gun.color);
+    dom['slot-ability'].style.setProperty('--swatch', UI_ACCENT);
     dom['ability-btn'].setAttribute('aria-label',
-      'Use ability: ' + previewRun.ability.name + ' (E)');
+      'Use ability: ' + p.ability.name + ' (E)');
     World.build(previewRun.map);  // menu backdrop
     updateHud();
   }
@@ -492,9 +526,12 @@ const Game = (() => {
       saveBest(best);
     }
     Engine.timeScale = 1;
-    dom['final-score'].textContent = 'Score ' + score;
-    dom['final-best'].textContent = best > 0 ? 'Best ' + best : '';
-    dom['final-waves'].textContent = 'Wave reached ' + wave;
+    // The ship bursts into its own puddle (ART.md §5).
+    Effects.splat(player.pos.x, player.pos.y, run.character.color);
+    Effects.burst(player.pos.x, player.pos.y, run.character.color, 20);
+    dom['final-score'].textContent = String(score);
+    dom['final-best'].textContent = best > 0 ? String(best) : '';
+    dom['final-waves'].textContent = String(wave);
     dom['over-summary'].textContent = 'Seed ' + run.seed + ' · '
       + run.character.name + ' with the ' + run.gun.name + ' · ' + run.ability.name;
     Effects.sfx.gameover();
@@ -575,6 +612,7 @@ const Game = (() => {
           drawScene(ctx);
           break;
         default:  // 'menu'
+          menuClock += dt;
           drawMenuBackground(ctx);
           Effects.update(dt);
           Effects.draw(ctx);

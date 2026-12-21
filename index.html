@@ -1,6 +1,7 @@
 <!doctype html>
 <!--
 Randomly Gunk — HTML shell: canvas, HUD, overlays and the DOM contract (docs/SPEC.md §7)
+Visual direction: docs/ART.md ("specimen lab": ink chrome, one acid accent, mono type).
 Copyright (C) 2026 carpetblaster980
 This program is free software: you can redistribute it and/or modify it under
 the terms of the GNU General Public License as published by the Free Software
@@ -25,16 +26,16 @@ version. See the LICENSE file for details.
   <canvas id="game-canvas"></canvas>
 
   <div id="hud">
-    <span id="score"></span>
-    <span id="best"></span>
-    <span id="wave"></span>
+    <div class="stat"><span class="stat-label">Score</span><span class="stat-value" id="score">0</span></div>
+    <div class="stat" id="best-chip"><span class="stat-label">Best</span><span class="stat-value" id="best"></span></div>
+    <div class="stat"><span class="stat-label">Wave</span><span class="stat-value" id="wave">–</span></div>
     <div id="health-wrap">
       <div id="health-fill"></div>
       <span id="health-label">HP 100/100</span>
     </div>
     <button id="ability-btn" aria-label="Use ability (E)"><span id="ability-cd"></span></button>
     <button id="btn-pause" aria-label="Pause (P)">Pause</button>
-    <button id="btn-mute" aria-label="Toggle sound">Sound</button>
+    <button id="btn-mute" aria-label="Toggle sound" aria-pressed="false">Sound</button>
   </div>
 
   <div id="vignette" aria-hidden="true"></div>
@@ -42,22 +43,27 @@ version. See the LICENSE file for details.
 
   <section id="ov-menu" class="overlay" aria-label="Main menu">
     <div class="card">
-      <h1>RANDOMLY GUNK</h1>
+      <h1 class="brand"><span class="brand-top">RANDOMLY</span><span class="brand-main">GUNK</span></h1>
+      <div class="brand-drip" aria-hidden="true"></div>
       <p class="tagline">every run is completely random</p>
       <div class="run-preview">
-        <div class="run-slot">
-          <h3>Character</h3>
-          <div id="run-char"></div>
+        <div class="run-slot" id="slot-char">
+          <span class="slot-label">Character</span>
+          <span class="slot-value" id="run-char"></span>
+          <span class="slot-desc" id="run-char-desc"></span>
         </div>
-        <div class="run-slot">
-          <h3>Gun</h3>
-          <div id="run-gun"></div>
+        <div class="run-slot" id="slot-gun">
+          <span class="slot-label">Gun</span>
+          <span class="slot-value" id="run-gun"></span>
+          <span class="slot-desc" id="run-gun-desc"></span>
         </div>
-        <div class="run-slot">
-          <h3>Ability</h3>
-          <div id="run-ability"></div>
+        <div class="run-slot" id="slot-ability">
+          <span class="slot-label">Ability</span>
+          <span class="slot-value" id="run-ability"></span>
+          <span class="slot-desc" id="run-ability-desc"></span>
         </div>
       </div>
+      <div class="seed-chip">Seed <span id="run-seed"></span></div>
       <div class="menu-actions">
         <button id="btn-start">Start Run</button>
         <button id="btn-reroll">Reroll</button>
@@ -66,7 +72,8 @@ version. See the LICENSE file for details.
         <h3>How to play</h3>
         <ul>
           <li><span class="howto-key">Desktop</span> <kbd>WASD</kbd>/<kbd>arrows</kbd> move, mouse aims, hold click or <kbd>Space</kbd> fires, <kbd>E</kbd> ability, <kbd>P</kbd>/<kbd>Esc</kbd> pause</li>
-          <li><span class="howto-key">Touch</span> drag anywhere to move, auto-aim + auto-fire, round button uses your ability</li>
+          <li><span class="howto-key">Touch</span> drag anywhere to move, auto-aim + auto-fire, the square chip uses your ability</li>
+          <li><span class="howto-key">Rules</span> two hits and you're gunk — every hit costs exactly 50 of your 100 HP</li>
         </ul>
       </div>
     </div>
@@ -87,9 +94,9 @@ version. See the LICENSE file for details.
     <div class="card">
       <h2>Gunked!</h2>
       <div class="over-stats">
-        <div id="final-score"></div>
-        <div id="final-best"></div>
-        <div id="final-waves"></div>
+        <div class="stat"><span class="stat-label">Score</span><span class="stat-value" id="final-score"></span></div>
+        <div class="stat"><span class="stat-label">Best</span><span class="stat-value" id="final-best"></span></div>
+        <div class="stat"><span class="stat-label">Wave</span><span class="stat-value" id="final-waves"></span></div>
       </div>
       <div id="over-summary"></div>
       <div class="overlay-actions">
